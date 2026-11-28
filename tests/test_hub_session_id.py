@@ -4,6 +4,7 @@ a reminder -- still arrives after a reconnect."""
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 
 import pytest
@@ -11,10 +12,11 @@ import pytest
 import thalovant._hive as hive_module
 import thalovant.client as client_module
 from fake_hub import HubThread, speak_back
-from thalovant import AsyncThalovantClient, HubSession, ThalovantClient
+from thalovant import HubSession, ThalovantClient
 
 NAME = "kitchen-speaker-0123456789abcdef"
 HOLD = 0.6
+QUIET = 0.2
 
 
 @pytest.fixture
@@ -28,6 +30,7 @@ def hub():
 @pytest.fixture(autouse=True)
 def quick(monkeypatch):
     monkeypatch.setattr(hive_module, "HUB_LETS_GO_SECONDS", HOLD)
+    monkeypatch.setattr(hive_module, "RECLAIM_QUIET_SECONDS", QUIET)
     monkeypatch.setattr(hive_module, "_UNCONFIRMED_ENDS", {})
     monkeypatch.setattr(client_module, "_REDIAL_FIRST_SECONDS", 0.05)
     monkeypatch.setattr(client_module, "_RECLAIM_RECHECK_SECONDS", 0.05)
@@ -177,48 +180,120 @@ def test_a_rebuilt_client_takes_the_name_back_too(hub, tmp_path):
         session.close()
 
 
-def test_the_second_dial_waits_for_an_answer_that_is_owed(hub, tmp_path):
-    release: list[asyncio.Event] = []
+def _lost_then_back(hub, tmp_path, **kwargs):
+    """A client on the connection it dialled after losing one: the one that may be renamed."""
+    client = _client(hub, tmp_path, hub_session_id=NAME, **kwargs)
+    client.connect()
+    _lose(hub, hub.session())
+    return client, hub.session()
 
-    def slow(session, message):
-        if message.get("msg_type") != "bus" or message["payload"]["type"] != "recognizer_loop:utterance":
-            return None
-        context = message["payload"]["context"]
 
-        gate = asyncio.Event()  # on the hub's loop
-        release.append(gate)
+def _ask(client):
+    client.ask("remind me to water the plants", timeout=5)
 
-        async def answer():
-            await gate.wait()
-            await session.send_bus("speak", {"utterance": "Done."}, context)
-            await session.send_bus("ovos.utterance.handled", {}, context)
 
-        asyncio.ensure_future(answer())
-        return None
+def _tell(client):
+    client.send_utterance("remind me to water the plants")
 
-    hub.hub.responder = slow
 
-    async def exercise():
-        record = hub.hub.register()
-        client = AsyncThalovantClient(hub.hub.identity(record), noise_state_dir=str(tmp_path / "noise"),
-                                      reply_settle_seconds=0.05, hub_session_id=NAME)
-        loop = asyncio.get_running_loop()
-        try:
-            await client.connect()
-            first = await loop.run_in_executor(None, hub.session)
-            await loop.run_in_executor(None, _lose, hub, first)
-            await loop.run_in_executor(None, hub.session)
-            asking = asyncio.ensure_future(client.ask("take your time", timeout=10))
-            await asyncio.sleep(HOLD * 2)
-            assert hub.hub.attempts == 2
-            hub.loop.call_soon_threadsafe(release[0].set)
-            assert (await asking).text == "Done."
-            await loop.run_in_executor(None, hub.session)
-            assert hub.hub.attempts == 3
-        finally:
-            await client.close()
+def _relayed(client):
+    client.propagate("recognizer_loop:utterance", {"utterances": ["remind me"]})
 
-    asyncio.run(exercise())
+
+@pytest.mark.parametrize("say", [_ask, _tell, _relayed], ids=["ask", "send_utterance", "propagate"])
+def test_a_link_that_has_carried_an_utterance_is_kept(hub, tmp_path, say):
+    """What was asked for on it -- a reminder -- is addressed to the name it has."""
+    client, second = _lost_then_back(hub, tmp_path)
+    try:
+        say(client)
+        time.sleep(HOLD * 3)
+        assert hub.hub.attempts == 2
+        assert client._core._link.transport.reclaim_in() is None
+    finally:
+        client.close()
+
+
+def test_the_next_lost_link_is_looked_after_again(hub, tmp_path):
+    client, second = _lost_then_back(hub, tmp_path)
+    try:
+        client.send_utterance("remind me")
+        _lose(hub, second)
+        hub.session()
+        hub.session()
+        assert hub.hub.attempts == 4
+    finally:
+        client.close()
+
+
+def test_the_second_dial_waits_while_something_is_passing(hub, tmp_path):
+    client, second = _lost_then_back(hub, tmp_path)
+    try:
+        until = time.monotonic() + HOLD * 3
+        while time.monotonic() < until:
+            hub.call(second.send_bus, "thalovant.tick", {})
+            time.sleep(QUIET / 4)
+        assert hub.hub.attempts == 2
+        client.emit("thalovant.report", {})  # not words: it only puts the dial off a moment
+        hub.session()
+        assert hub.hub.attempts == 3
+    finally:
+        client.close()
+
+
+def test_the_second_dial_waits_while_a_caller_listens(hub, tmp_path):
+    client, second = _lost_then_back(hub, tmp_path)
+    got: list[str] = []
+
+    def wait_for_it():
+        got.append(client.wait_for_event("thalovant.late", timeout=10).data["word"])
+
+    waiting = threading.Thread(target=wait_for_it)
+    try:
+        waiting.start()
+        time.sleep(HOLD * 3)
+        assert hub.hub.attempts == 2
+        hub.call(second.send_bus, "thalovant.late", {"word": "here"})
+        waiting.join(5)
+        assert got == ["here"]
+        hub.session()
+        assert hub.hub.attempts == 3
+    finally:
+        client.close()
+        waiting.join(5)
+
+
+def test_the_second_dial_does_not_wait_the_redial_ladder(hub, tmp_path, monkeypatch):
+    """The redial ladder starts at some seconds, which is right for a hub that went
+    away and wrong for a link we close ourselves."""
+    monkeypatch.setattr(client_module, "_REDIAL_FIRST_SECONDS", 3.0)  # 1.5 to 4.5 s
+    monkeypatch.setattr(hive_module, "HUB_LETS_GO_SECONDS", 6.0)
+    client = _client(hub, tmp_path, hub_session_id=NAME)
+    try:
+        client.connect()
+        lost = time.monotonic()
+        _lose(hub, hub.session())
+        hub.session(timeout=10)
+        hub.session(timeout=10)
+        assert 6.0 <= time.monotonic() - lost < 7.0
+    finally:
+        client.close()
+
+
+def test_a_close_the_hub_never_answers_is_looked_after_again(hub, tmp_path):
+    """The link goes silent just as it is replaced: the hub may still hold it."""
+    client, second = _lost_then_back(hub, tmp_path, send_timeout=0.3)
+    try:
+
+        async def go_deaf():
+            second.ws._req.transport.pause_reading()
+
+        hub.call(go_deaf)
+        hub.session()  # the second dial
+        hub.session(timeout=10)  # and one more, because that close went unanswered
+        time.sleep(HOLD * 3)
+        assert hub.hub.attempts == 4
+    finally:
+        client.close()
 
 
 def test_without_auto_reconnect_nothing_is_dialled_again(hub, tmp_path):

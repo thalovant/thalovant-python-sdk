@@ -43,7 +43,7 @@ from .errors import (
     ThalovantRuntimeError,
     ThalovantTimeoutError,
 )
-from .events import ThalovantBinary, _runtime_bus_context
+from .events import EVENT_RECOGNIZER_LOOP_UTTERANCE, ThalovantBinary, _runtime_bus_context
 from .identity import ThalovantIdentity
 from .models import ThalovantConnectionInfo, ThalovantHealth
 
@@ -185,13 +185,25 @@ WSS_HEARTBEAT_SECONDS = 20.0
 #: How long a hub may go on holding a WebSocket whose other end is gone: it
 #: pings every 30 s and waits 20 s for the answer, plus room for a slow link.
 HUB_LETS_GO_SECONDS = 65.0
+#: How long nothing has passed either way before a link counts as idle enough
+#: to be replaced: an exchange in progress would lose its answer.
+RECLAIM_QUIET_SECONDS = 10.0
 
-#: When a link under a lasting session id last ended without the hub closing
-#: it, by session id. Outlives the client: a rebuilt one connects under the
-#: same name.
-_UNCONFIRMED_ENDS: dict[str, float] = {}
+#: When a link under a lasting session id last ended without the hub saying it
+#: had let go, by hub and session id. Outlives the client: a rebuilt one
+#: connects under the same name.
+_UNCONFIRMED_ENDS: dict[tuple[str, str], float] = {}
 
 Handler = Callable[[Any], Any]
+
+
+def _carries_an_utterance(message: Any) -> bool:
+    """Whether a frame puts words to the hub, on its own or wrapped for the mesh."""
+    while isinstance(message, dict):
+        if message.get("type") == EVENT_RECOGNIZER_LOOP_UTTERANCE:
+            return True
+        message = message.get("payload")
+    return False
 
 
 def check_session_id(session_id: str | None) -> str | None:
@@ -300,6 +312,10 @@ class AsyncHiveMindTransport:
         self.session_id = self.lasting_session_id or self._new_session_id()
         #: When the live connection is worth replacing; see reclaim_in().
         self._reclaim_at: float | None = None
+        #: Whether this connection has carried a request in somebody's words,
+        #: and when anything last passed over it.
+        self._asked = False
+        self._last_traffic = 0.0
         self._bus_handlers: dict[str, list[Handler]] = {}
         self._hive_handlers: dict[str, list[Handler]] = {}
         self._binary_handlers: list[Handler] = []
@@ -433,6 +449,7 @@ class AsyncHiveMindTransport:
             self._call(handler, message)
 
     def _deliver_bus(self, payload: BusMessage) -> None:
+        self._last_traffic = time.monotonic()
         receive_bus(payload)
         for handler in tuple(self._bus_handlers.get(payload.msg_type, ())):
             self._call(handler, payload)
@@ -905,32 +922,42 @@ class AsyncHiveMindTransport:
     # A hub files a connection under the client's name and session id, and sends
     # what it has to say later -- a reminder -- to exactly that. It never lets a
     # second connection take a name that is still in use: it adds a suffix of its
-    # own. So a client that dials back before the hub has noticed the old link is
-    # gone gets a name nothing was addressed to, and keeps it for as long as that
-    # connection lasts. Dialling once more, after the hub has surely let go, takes
-    # the name back. The hub does not say which name it gave, so this goes by time.
+    # own, which that connection keeps. So a client that dials back before the
+    # hub has noticed the old link is gone gets a name nothing was addressed to.
+    # Dialling once more, after the hub has surely let go, takes the name back.
+    #
+    # The hub does not say which name it gave, so this goes by time. And what was
+    # asked for on the connection is addressed to the name it has: replacing it
+    # then would lose that, so a connection that has carried a request is kept.
+
+    def _name_key(self) -> tuple[str, str]:
+        assert self.lasting_session_id is not None
+        return self._pin_id(), self.lasting_session_id
 
     def _note_unconfirmed_end(self, carrier: Any) -> None:
         if self.lasting_session_id is not None and carrier.is_socket:
-            _UNCONFIRMED_ENDS[self.lasting_session_id] = time.monotonic()
+            _UNCONFIRMED_ENDS[self._name_key()] = time.monotonic()
 
     def _plan_reclaim(self, carrier: Any) -> None:
         self._reclaim_at = None
+        self._asked = False
+        self._last_traffic = time.monotonic()
         if self.lasting_session_id is None or not carrier.is_socket:
             return
-        ended = _UNCONFIRMED_ENDS.get(self.lasting_session_id)
+        ended = _UNCONFIRMED_ENDS.get(self._name_key())
         if ended is not None and time.monotonic() < ended + HUB_LETS_GO_SECONDS:
             self._reclaim_at = ended + HUB_LETS_GO_SECONDS
 
     def reclaim_in(self) -> float | None:
         """Seconds until this connection is worth replacing to take its name back.
 
-        None when it is not: no lasting session id, no live connection, or one
-        opened after the hub had let any earlier one go.
+        None when it is not: no lasting session id, no live connection, one
+        opened after the hub had let any earlier one go, or one that has since
+        carried an utterance, whose later answers are addressed to it.
         """
-        if self._reclaim_at is None or not self._transport_connected:
+        if self._reclaim_at is None or self._asked or not self._transport_connected:
             return None
-        return max(0.0, self._reclaim_at - time.monotonic())
+        return max(0.0, max(self._reclaim_at, self._last_traffic + RECLAIM_QUIET_SECONDS) - time.monotonic())
 
     async def drop_to_reclaim(self) -> None:
         """Close the live connection and report the link as dropped, so that
@@ -939,20 +966,29 @@ class AsyncHiveMindTransport:
         carrier = self._carrier
         if carrier is None or not self._transport_connected or self._connecting or self._closing:
             return
+        generation = self._generation
         self._reclaim_at = None
         self._transport_connected = False
+        self._mark_closed()
+        # Closed with the reader still reading, so that the hub's own close
+        # frame, its answer to ours, is seen.
+        with contextlib.suppress(Exception):
+            await carrier.close_socket()
+        if not carrier.hub_let_go():
+            self._note_unconfirmed_end(carrier)
+        if generation != self._generation:
+            return  # replaced while it was closing: nothing here is ours now
         reader, self._reader = self._reader, None
         if reader is not None and not reader.done() and reader is not asyncio.current_task():
             reader.cancel()
             with contextlib.suppress(BaseException):
                 await reader
-        self._mark_closed()
         try:
-            with contextlib.suppress(Exception):
-                await carrier.close_socket()
-            await self._close_owned_session()
+            if generation == self._generation:
+                await self._close_owned_session()
         finally:
-            self.stopped.set()
+            if generation == self._generation:
+                self.stopped.set()
 
     # -- sending --------------------------------------------------------------------
 
@@ -968,6 +1004,9 @@ class AsyncHiveMindTransport:
 
     async def _send(self, message: dict[str, Any]) -> Any:
         carrier, protocol = self._require_live()
+        if self.lasting_session_id is not None:
+            self._last_traffic = time.monotonic()
+            self._asked = self._asked or _carries_an_utterance(message)
         if self._send_lock is None:
             self._send_lock = asyncio.Lock()
         lock = self._send_lock
@@ -1187,6 +1226,11 @@ class _WSSCarrier:
         ws = self._ws
         if ws is not None and not ws.closed:
             await ws.close()
+
+    def hub_let_go(self) -> bool:
+        """Whether a close frame came from the hub, as opposed to no word at all."""
+        ws = self._ws
+        return ws is not None and ws.close_code not in (None, 1006)
 
     async def close(self) -> None:
         await self.close_socket()

@@ -40,10 +40,20 @@ client = ThalovantClient(identity, hub_session_id=saved_id)
   asks for a name in use, so a one-off command beside a running service takes
   none.
 - After a WebSocket link is lost without the hub closing it, the hub can hold it
-  for another minute and renames whoever dials back meanwhile. The client dials
-  once more about 65 seconds after the loss, when no `ask` or `query` is waiting
-  for its answer, and takes the name back. Something the hub sends in that minute
-  can still be lost. This needs `auto_reconnect` (the default).
+  for about a minute, and renames whoever dials back meanwhile; what was set
+  under the plain name does not reach a renamed connection. About 65 seconds
+  after the loss the client dials once more to take the name back, if the new
+  connection is idle: nothing has passed over it for 10 seconds, no `ask`,
+  `query`, `listen` or `wait_for_event` is waiting, and it has carried no
+  utterance. A connection that has carried one is kept, because what was asked
+  for on it is addressed to it. Earlier reminders then wait for the next
+  reconnect. This needs `auto_reconnect` (the default).
+- Still missed: what the hub sends while the connection is renamed, and, after a
+  process restarts less than a minute after losing its network, everything
+  until the next reconnect.
+- Treat the id like the identity file. Someone with the same credentials who
+  knows it can take the name while your device is away and receive what is sent
+  to it. Do not copy it to a second device.
 - A transport you build yourself takes it as `session_id=`.
 
 Common methods:

@@ -2,7 +2,7 @@
 
 ## 0.14.0 — Unreleased
 
-- A reminder, or anything else a hub sends later, reaches a client again after it reconnects, when the client keeps a lasting hub session id. The hub addresses a connection by name, and the name held a session id that was new on every connection. `ThalovantClient(..., hub_session_id=...)` and `AsyncThalovantClient` (transports: `session_id=`) keep the caller's id for every connection; without it nothing changes. After a WebSocket link ends without the hub closing it, the client dials once more about 65 seconds after the loss, so a name the hub could not yet give back is taken then (`auto_reconnect` only, never while an `ask` or `query` waits). Give an id to one running client only.
+- A reminder, or anything else a hub sends later, reaches a client again after it reconnects, when the client keeps a lasting hub session id. The hub addresses a connection by name, and the name held a session id that was new on every connection. `ThalovantClient(..., hub_session_id=...)` and `AsyncThalovantClient` (transports: `session_id=`) keep the caller's id for every connection; without it nothing changes. After a WebSocket link ends without the hub closing it, the hub may rename the client that dials back; about 65 seconds after the loss the client dials once more to take the name back, only if that connection is idle and has carried no utterance (`auto_reconnect` only). Give an id to one running client only, and keep it like the identity file.
 - Not yet in the other SDKs (`docs/lasting-session-id-porting.md`).
 
 ## 0.13.1 — Unreleased

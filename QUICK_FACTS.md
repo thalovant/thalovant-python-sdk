@@ -11,7 +11,7 @@
 | Control plane | `ThalovantControlPlane`, `AsyncThalovantControlPlane` (`src/thalovant/control.py`) |
 | Errors | `ThalovantAPIError` (`status_code`, `code`, `detail`, `problem`, `fields`), `ThalovantPlanError`, `ThalovantAuthError` (`src/thalovant/errors.py`) |
 | Release | merge to `main` with a new version -> `auto-release.yml` tags and dispatches `publish.yml` (PyPI trusted publishing) |
-| Parity reference digest | `de05234a70926b2ba9273f77b9eb50026320dfad678e6c7824041b4cd18cf14d` (0.14.0; `45c675d31752...` on 0.13.x) |
+| Parity reference digest | `8ba5fb7363d253eded26d01d6fdf644e51f0e32925c0158ffc8ff7584763480c` (0.14.0; `45c675d31752...` on 0.13.x) |
 
 ## Sign-in (0.11.0)
 

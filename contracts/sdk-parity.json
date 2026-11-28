@@ -967,7 +967,7 @@
     "files": {
       "src/thalovant/__init__.py": "b1f5b967acedf8c0722aeb27051b0265a128c200fbc68dded317164596c28eb4",
       "src/thalovant/_aiohttp.py": "93ed34f126f21b53471c1938d2ef3961ae6077623d2387b7a924f349671953b6",
-      "src/thalovant/_hive.py": "c221b1dce77afe87f290ef9f16aa6e3e589a78ae7dcd40602ab65cc5b76fa535",
+      "src/thalovant/_hive.py": "cdd7beacbeaf941824931dd9bf4378dce776c70c2ce05b75c3451b240130c034",
       "src/thalovant/_language.py": "9db4ccbb14fcfce375ad8c1d4748d5b2fa49457a70e6fdfcafea417579ad0667",
       "src/thalovant/_link.py": "4bec06f3732c49873e4dbbbbc16b1305df88fe9c17620253746dca10744dd38f",
       "src/thalovant/_loop.py": "88ad7c593f4bb548a74fcf09dcc2fc6ded4afdcfd0f61de5166a61bd885cfbbc",
@@ -979,7 +979,7 @@
       "src/thalovant/agent.py": "1df7b0b39275054aa9c579bdac4e63a92cba3a6c6db80293b5117649060927b8",
       "src/thalovant/chat_apps.py": "64d0f88cfb0558fb582e5cdd52ef72c23a2e491df3f0407f05fb009a4cb8951b",
       "src/thalovant/cli.py": "179e0f7022bbc249167fa3d2e4711fdb1dd05eb900ca2f6e4c729040628e7e37",
-      "src/thalovant/client.py": "49438ffce0b8bc16d9862306034229b1583bb04cd0551e66101fa061492033bd",
+      "src/thalovant/client.py": "05cd5e9a909d6680a874dfbfb8d4058c4619ec029d79e6bd91c0a38cd9ba39c9",
       "src/thalovant/context.py": "5c6fd2ee632d3750f2a096581e0b40e9dffd63bf28f959248862279fd5db82ae",
       "src/thalovant/control.py": "bfeabb30f1725d2f82de6af14132c27cf36607de60d5bbf3342239c56d90d3c1",
       "src/thalovant/conversation.py": "ba2c25e2f44fa41bb37aea61104d85581918cbbdc44f458f07dc098d62825adb",

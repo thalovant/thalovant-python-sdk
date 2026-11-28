@@ -462,6 +462,10 @@ class AsyncThalovantClient:
         self._supervisor: asyncio.Future[Any] | None = None
         #: Takes the hub session id back after a lost link; see _reclaim_name().
         self._reclaimer: asyncio.Future[Any] | None = None
+        #: Set for the one redial that follows a drop of our own.
+        self._redial_now = False
+        #: How many listen() and wait_for_event() calls are waiting.
+        self._listening = 0
         self._loop: asyncio.AbstractEventLoop | None = None
         #: The class whose conversation limits apply: a sync client's.
         self._limits: type | None = None
@@ -847,6 +851,7 @@ class AsyncThalovantClient:
             if task is not None and task is not asyncio.current_task():
                 task.cancel()
         self._supervisor = self._reclaimer = None
+        self._redial_now = False
 
     def _link_reclaim_in(self) -> float | None:
         reclaim_in = getattr(self._link, "reclaim_in", None)
@@ -854,17 +859,20 @@ class AsyncThalovantClient:
 
     async def _reclaim_name(self) -> None:
         """Once the hub has let a lost link go, dial again to be known by the
-        hub session id again (see ``hub_session_id``). The redial is the one a
-        dropped link gets, so it waits for no answer still owed to a caller."""
+        hub session id again (see ``hub_session_id``): only while idle, with no
+        caller waiting for anything, and never once an utterance has gone out on
+        the link (the transport's ``reclaim_in``). The supervisor redials."""
         generation = self._connection_generation
         while True:
             due = self._link_reclaim_in()
             if due is None or generation != self._connection_generation or self._closing:
                 return
-            if due <= 0 and self._connected and not self._connection_lock.locked() and not self._active_reply_ids:
+            if (due <= 0 and self._connected and not self._connection_lock.locked()
+                    and not self._active_reply_ids and not self._listening):
                 break
             await asyncio.sleep(max(due, _RECLAIM_RECHECK_SECONDS))
         log.debug("hub link: dialling again to take its session id back")
+        self._redial_now = True
         await self._link.drop_to_reclaim()  # type: ignore[union-attr]
 
     async def _redial_after_drops(self) -> None:
@@ -886,6 +894,9 @@ class AsyncThalovantClient:
                 return
             while stopped.is_set():
                 wait = min(retry, _REDIAL_CEILING_SECONDS) * random.uniform(0.5, 1.5)
+                if self._redial_now:
+                    # A drop of our own, from a hub that was there a moment ago.
+                    self._redial_now, wait = False, 0.0
                 log.debug("hub link dropped; redialling in %.1fs", wait)
                 await asyncio.sleep(wait)
                 if generation != self._connection_generation or self._closing:
@@ -1420,6 +1431,7 @@ class AsyncThalovantClient:
             else None
         )
         self._keep(asyncio.ensure_future(setup()))
+        self._listening += 1
         try:
             while max_events is None or yielded < max_events:
                 if cancellation.is_set():
@@ -1448,6 +1460,7 @@ class AsyncThalovantClient:
                 arrived.clear()
                 await _wait_any((arrived, cancellation), wait)
         finally:
+            self._listening -= 1
             cancellation.set()
             if expiry is not None:
                 expiry.cancel()
