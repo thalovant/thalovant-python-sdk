@@ -952,14 +952,14 @@
         "cryptography>=48.0.1; sys_platform != 'darwin' or platform_machine != 'x86_64'"
       ],
       "extras": {
-        "listing": [
-          "thalovant-languages>=0.3.0"
-        ],
         "mqtt": [
           "paho-mqtt>=2.1.0"
         ],
         "yaml": [
           "PyYAML>=6.0.2"
+        ],
+        "listing": [
+          "thalovant-languages>=0.3.0"
         ]
       },
       "requires-python": ">=3.10"
@@ -967,7 +967,7 @@
     "files": {
       "src/thalovant/__init__.py": "b1f5b967acedf8c0722aeb27051b0265a128c200fbc68dded317164596c28eb4",
       "src/thalovant/_aiohttp.py": "93ed34f126f21b53471c1938d2ef3961ae6077623d2387b7a924f349671953b6",
-      "src/thalovant/_hive.py": "717d48525fbd6210ff701f23a2fa0a495954e5e4c396fb4e6811b7f7120270e6",
+      "src/thalovant/_hive.py": "90d4651d51c99b8c51e3b665c03c221299db4f06230280e02db8f58d257dabe8",
       "src/thalovant/_language.py": "9db4ccbb14fcfce375ad8c1d4748d5b2fa49457a70e6fdfcafea417579ad0667",
       "src/thalovant/_link.py": "1b483dfca852f73d1e1797cfc6f82bc9596952f2efe6dd865377026fbc902470",
       "src/thalovant/_loop.py": "88ad7c593f4bb548a74fcf09dcc2fc6ded4afdcfd0f61de5166a61bd885cfbbc",
@@ -979,7 +979,7 @@
       "src/thalovant/agent.py": "1df7b0b39275054aa9c579bdac4e63a92cba3a6c6db80293b5117649060927b8",
       "src/thalovant/chat_apps.py": "64d0f88cfb0558fb582e5cdd52ef72c23a2e491df3f0407f05fb009a4cb8951b",
       "src/thalovant/cli.py": "179e0f7022bbc249167fa3d2e4711fdb1dd05eb900ca2f6e4c729040628e7e37",
-      "src/thalovant/client.py": "98ca6d8706d2030bb66cafcb9eb98122aebb17d028bc3b95bed0621831c45ef8",
+      "src/thalovant/client.py": "e6f9f829bf0b35f2c011390d30cad675efe294aa6610f6aaa4752e54c90953a9",
       "src/thalovant/context.py": "5c6fd2ee632d3750f2a096581e0b40e9dffd63bf28f959248862279fd5db82ae",
       "src/thalovant/control.py": "bfeabb30f1725d2f82de6af14132c27cf36607de60d5bbf3342239c56d90d3c1",
       "src/thalovant/conversation.py": "ba2c25e2f44fa41bb37aea61104d85581918cbbdc44f458f07dc098d62825adb",
@@ -998,7 +998,7 @@
       "src/thalovant/rich.py": "7b4046ead3abca687e7cd353e653ced2e60b66f6d0b8b776367e8172fe218beb",
       "src/thalovant/session.py": "39813d00a928ede9bbeaf23bfbe4c5f0df8a19a60afd5ded6d5f176a60bdf3f5",
       "src/thalovant/subscriptions.py": "69f4f2c03a0824912c35a29b9f3ac4e72ba4ad98d88da0ef337467b10cb826a3",
-      "src/thalovant/transport.py": "755c4ae9ef4e3390f3d845ed6585e4ad4fba193ca79ee85f6f41b39e7064e96c"
+      "src/thalovant/transport.py": "5e7c9ca7cd29713536a274383c1b5c2876a3a617fcc1cc1236b492204446542c"
     }
   },
   "reference_history": [
@@ -1049,7 +1049,8 @@
     "57c7e71f6456344877b34bb3093399f813c7a21fde3ae14f48c8b3fa04be43b9",
     "6dfb3bb31ac7590591febef1c4d8372984ca6cdad4700381f869db30c38452df",
     "a0722fec2c5404d1b822e17b9da787370ad7630026c85c25d02f10dc66e8d003",
-    "8687c8429e2827ce098a22bfcdeee6545b8bfdf4a18d2ff4c1371eeb477b487c"
+    "8687c8429e2827ce098a22bfcdeee6545b8bfdf4a18d2ff4c1371eeb477b487c",
+    "45c675d3175249f07bc73589f88f049c8dbec34f0064515c8b176d5ef03c89fd"
   ],
   "schema_version": 1
 }

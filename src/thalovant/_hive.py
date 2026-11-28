@@ -62,6 +62,7 @@ __all__ = [
 
 log = logging.getLogger("thalovant.transport")
 
+_SESSION_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,128}")
 _URL_QUERY_RE = re.compile(r"\?\S+")
 
 #: Hive frame kinds handed to ``on_hive_message`` subscribers. ``query`` and
@@ -184,6 +185,19 @@ WSS_HEARTBEAT_SECONDS = 20.0
 Handler = Callable[[Any], Any]
 
 
+def check_session_id(session_id: str | None) -> str | None:
+    """A caller's own hub session id, refused when a hub could not use it as a name."""
+    if session_id is None:
+        return None
+    # "default" is the hub's own session, and "::" separates the parts of the
+    # name a hub files the connection under.
+    if not isinstance(session_id, str) or session_id == "default" or not _SESSION_ID_RE.fullmatch(session_id):
+        raise ValueError(
+            "A hub session id is 1 to 128 ASCII letters, digits, dots, hyphens or underscores, and not 'default'."
+        )
+    return session_id
+
+
 def _hello(session_id: str, site_id: str | None) -> dict[str, Any]:
     from ._noise_runtime import hello_message
 
@@ -242,6 +256,7 @@ class AsyncHiveMindTransport:
         noise_state_dir: str | None = None,
         self_signed: bool = False,
         session: aiohttp.ClientSession | None = None,
+        session_id: str | None = None,
         **_: Any,
     ) -> None:
         self.identity = identity
@@ -268,7 +283,11 @@ class AsyncHiveMindTransport:
         self._connect_started = 0.0
         self._transport_opened = 0.0
         self._connection_info = ThalovantConnectionInfo()
-        self.session_id = self._new_session_id()
+        #: The caller's session id, kept for every connection; None for a new
+        #: one each time. A hub files a connection under the client's name and
+        #: this, and sends what it has to say later to exactly that.
+        self.lasting_session_id = check_session_id(session_id)
+        self.session_id = self.lasting_session_id or self._new_session_id()
         self._bus_handlers: dict[str, list[Handler]] = {}
         self._hive_handlers: dict[str, list[Handler]] = {}
         self._binary_handlers: list[Handler] = []
@@ -632,7 +651,7 @@ class AsyncHiveMindTransport:
                 # imports aiohttp: both off the loop.
                 self._protocol = await loop.run_in_executor(None, self._prepare)
                 self._check(generation)
-            self.session_id = self._new_session_id()
+            self.session_id = self.lasting_session_id or self._new_session_id()
             self._protocol.hello = _hello(self.session_id, self.identity.site_id)
             self._protocol.reset()
             self.closed_refused = False

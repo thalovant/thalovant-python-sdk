@@ -149,6 +149,7 @@ def _transport_for_protocol(
     noise_state_dir: str | None = None,
     self_signed: bool = False,
     session: Any = None,
+    session_id: str | None = None,
 ) -> Transport:
     kwargs: dict[str, Any] = {
         "useragent": useragent,
@@ -157,6 +158,8 @@ def _transport_for_protocol(
         "send_timeout": send_timeout,
         "noise_state_dir": noise_state_dir,
     }
+    if session_id is not None:
+        kwargs["session_id"] = session_id
     if protocol == "https":
         return HiveMindHTTPTransport(identity, self_signed=self_signed, session=session, **kwargs)
     if protocol == "wss":
@@ -388,7 +391,10 @@ class AsyncThalovantClient:
         noise_state_dir: str | None = None,
         self_signed: bool = False,
         session: Any = None,
+        hub_session_id: str | None = None,
     ) -> None:
+        if hub_session_id is not None and transport is not None:
+            raise ValueError("Give hub_session_id to the transport you build, not to the client.")
         self._identity = identity
         self.useragent = useragent
         # Certificate checking is on unless the caller turns it off for a
@@ -414,6 +420,7 @@ class AsyncThalovantClient:
             noise_state_dir=noise_state_dir,
             self_signed=self_signed,
             session=session,
+            session_id=hub_session_id,
         )
         self._link: _NativeLink | _SyncLink = _link_for(self._transport)
         self._connected = False
@@ -2462,6 +2469,7 @@ class ThalovantClient:
         transport: Transport | None = None,
         noise_state_dir: str | None = None,
         self_signed: bool = False,
+        hub_session_id: str | None = None,
     ) -> None:
         core = AsyncThalovantClient(
             identity,
@@ -2477,6 +2485,7 @@ class ThalovantClient:
             transport=transport,
             noise_state_dir=noise_state_dir,
             self_signed=self_signed,
+            hub_session_id=hub_session_id,
         )
         runner = _LoopThread("thalovant-client")
         callbacks = _CallbackThread("thalovant-handlers")

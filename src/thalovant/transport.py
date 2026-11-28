@@ -27,7 +27,12 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Coroutine, NamedTuple, Protocol, TypeVar, cast
 from urllib.parse import urlparse
 
-from ._hive import AsyncHiveMindHTTPTransport, AsyncHiveMindTransport, AsyncHiveMindWSSTransport
+from ._hive import (
+    AsyncHiveMindHTTPTransport,
+    AsyncHiveMindTransport,
+    AsyncHiveMindWSSTransport,
+    check_session_id,
+)
 from ._loop import LoopThread as _LoopThread
 from ._loop import on_loop_thread as _on_loop_thread
 from .errors import (
@@ -244,12 +249,14 @@ class HiveMindHTTPTransport(_SyncHiveTransport):
         compress: bool = False,
         binarize: bool = False,
         session: Any = None,
+        session_id: str | None = None,
     ) -> None:
         super().__init__(
             identity, useragent=useragent, connect_timeout=connect_timeout,
             handshake_timeout=handshake_timeout, handshake_poll_interval=handshake_poll_interval,
             handshake_settle_seconds=handshake_settle_seconds, send_timeout=send_timeout,
             self_signed=self_signed, noise_state_dir=noise_state_dir, session=session,
+            session_id=session_id,
         )
 
 
@@ -278,11 +285,13 @@ class HiveMindWSSTransport(_SyncHiveTransport):
         compress: bool = False,
         binarize: bool = False,
         session: Any = None,
+        session_id: str | None = None,
     ) -> None:
         super().__init__(
             identity, useragent=useragent, connect_timeout=connect_timeout,
             handshake_timeout=handshake_timeout, send_timeout=send_timeout,
             self_signed=self_signed, noise_state_dir=noise_state_dir, session=session,
+            session_id=session_id,
         )
 
 
@@ -559,6 +568,7 @@ class HiveMindMQTTTransport(_ConnectionLifecycle):
         handshake_timeout: float = 20.0,
         send_timeout: float = 8.0,
         noise_state_dir: str | None = None,
+        session_id: str | None = None,
         **_: Any,
     ) -> None:
         self.identity = identity
@@ -566,7 +576,7 @@ class HiveMindMQTTTransport(_ConnectionLifecycle):
         self.connect_timeout = connect_timeout
         self.handshake_timeout = handshake_timeout
         self.send_timeout = send_timeout
-        self.session_id = f"thalovant-python-mqtt-{uuid.uuid4().hex}"
+        self.session_id = check_session_id(session_id) or f"thalovant-python-mqtt-{uuid.uuid4().hex}"
         self.topics = mqtt_topics_for_identity(identity)
         self._init_lifecycle()
         self._client: Any = None
