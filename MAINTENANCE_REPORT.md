@@ -1,5 +1,11 @@
 # Maintenance Report
 
+## 2026-11-28: a lasting hub session id (0.14.0)
+
+A reply a hub sends later (a reminder) was lost once the client reconnected: the hub addresses a connection by `name::session_id` and the session id was new on every connection. `hub_session_id` keeps the caller's id, and after a WebSocket link ends without a close frame from the hub the client dials once more 65 s later, because the hub renames a client that returns before the old link is gone (`src/thalovant/_hive.py`, `client.py`, `transport.py`, `_link.py`; `tests/test_hub_session_id.py`). Reproduced and checked against hivemind-core 5.3.10a1, hivemind-websocket-protocol 1.0.6a1 and hivemind-ovos-agent-plugin 0.5.3a1 on one machine with shortened timings: delivery after a clean reconnect and after a cut link, lost before the change. Parity reference digest `de05234a7092`; not ported to the other SDKs (`docs/lasting-session-id-porting.md`).
+
+Transparency Report: AI model Claude Sonnet 5.5; actions: wrote the code, tests, docs and parity record; oversight: independent review by a second agent and CI before release.
+
 ## 2026-11-15: validation of 0.13.0 and a documentation patch (0.13.1)
 
 Installed `thalovant` 0.13.0 from PyPI and ran the connector flow against a local mock: `repr`, `str` and f-string of the result and `ThalovantIdentity`, and `ThalovantControlPlane`, print no secret. `as_dict(include_secrets=False)` leaves `hub` and `selected_endpoint` as received (a URL written `user:pass@host` would pass through). Not changed here: a code change in the reference moves the parity snapshot every consumer must acknowledge; proposed in `SUGGESTIONS.md`. Changed: the `jellyfin` and `music_assistant` connector ids in `src/thalovant/control.py` (comment) and `docs/home-link-porting.md`. `check-sdk-parity.py` with all consumers verified.

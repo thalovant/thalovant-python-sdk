@@ -3,7 +3,7 @@
 | Fact | Value |
 | :--- | :--- |
 | Package | `thalovant` on PyPI |
-| Version | 0.13.0 (`pyproject.toml`, `src/thalovant/_version.py`) |
+| Version | 0.14.0 (`pyproject.toml`, `src/thalovant/_version.py`) |
 | Python | 3.10+ |
 | Role | Reference implementation for the SDK parity contract (`contracts/sdk-parity.json`) |
 | Entry points | console script `thalovant` (`thalovant.cli:main`); import `thalovant` |
@@ -11,7 +11,7 @@
 | Control plane | `ThalovantControlPlane`, `AsyncThalovantControlPlane` (`src/thalovant/control.py`) |
 | Errors | `ThalovantAPIError` (`status_code`, `code`, `detail`, `problem`, `fields`), `ThalovantPlanError`, `ThalovantAuthError` (`src/thalovant/errors.py`) |
 | Release | merge to `main` with a new version -> `auto-release.yml` tags and dispatches `publish.yml` (PyPI trusted publishing) |
-| Parity reference digest | `45c675d3175249f07bc73589f88f049c8dbec34f0064515c8b176d5ef03c89fd` (0.13.0 candidate; `8687c8429e28...` was the first, `690784dbb9af...` on 0.12.0) |
+| Parity reference digest | `de05234a70926b2ba9273f77b9eb50026320dfad678e6c7824041b4cd18cf14d` (0.14.0; `45c675d31752...` on 0.13.x) |
 
 ## Sign-in (0.11.0)
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.0 — Unreleased
+
+- A reminder, or anything else a hub sends later, reaches a client again after it reconnects, when the client keeps a lasting hub session id. The hub addresses a connection by name, and the name held a session id that was new on every connection. `ThalovantClient(..., hub_session_id=...)` and `AsyncThalovantClient` (transports: `session_id=`) keep the caller's id for every connection; without it nothing changes. After a WebSocket link ends without the hub closing it, the client dials once more about 65 seconds after the loss, so a name the hub could not yet give back is taken then (`auto_reconnect` only, never while an `ask` or `query` waits). Give an id to one running client only.
+- Not yet in the other SDKs (`docs/lasting-session-id-porting.md`).
+
 ## 0.13.1 — Unreleased
 
 Documentation-only patch. The published 0.13.0 files carry `Last Edit:` headers that main has since lost, and the connector docs name `music_assistant` as the only connector id while the API now activates `jellyfin` too (`thalovant-api` `policies/connectors.json`). Both are corrected; no behaviour changes. Validated from PyPI: `repr()` and `str()` of a create result and its identity print no secret. Upgrading is optional for Python; `as_dict(include_secrets=False)` is unchanged (see `AUDIT.md`).

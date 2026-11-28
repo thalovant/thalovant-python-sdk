@@ -17,9 +17,34 @@ Constructors:
 
 Options: `useragent`, `connect_timeout`, `handshake_timeout`, `send_timeout`,
 `reply_settle_seconds`, `empty_reply_wait_seconds`, `auto_reconnect`,
-`reconnect_attempts`, `protocol`, `transport`, `noise_state_dir`, and
+`reconnect_attempts`, `protocol`, `transport`, `noise_state_dir`,
+`hub_session_id` (see below), and
 `self_signed` (default `False`: HTTPS and WSS certificates are checked; set it
 only for a development hub).
+
+#### A lasting hub session id
+
+A hub sends what it has to say later, such as a reminder, to the connection that
+asked for it, by that connection's name. Part of the name is a session id, and by
+default every connection takes a new one: after a reconnect, the reminder has
+nowhere to go. A device that stays on one hub gives its own id and keeps it for
+life:
+
+```python
+client = ThalovantClient(identity, hub_session_id=saved_id)
+```
+
+- Make it once, for example `f"kitchen-{uuid.uuid4().hex}"`, and save it. It is
+  1 to 128 ASCII letters, digits, dots, hyphens or underscores, not `default`.
+- Give it to one running client only. The hub renames a second connection that
+  asks for a name in use, so a one-off command beside a running service takes
+  none.
+- After a WebSocket link is lost without the hub closing it, the hub can hold it
+  for another minute and renames whoever dials back meanwhile. The client dials
+  once more about 65 seconds after the loss, when no `ask` or `query` is waiting
+  for its answer, and takes the name back. Something the hub sends in that minute
+  can still be lost. This needs `auto_reconnect` (the default).
+- A transport you build yourself takes it as `session_id=`.
 
 Common methods:
 

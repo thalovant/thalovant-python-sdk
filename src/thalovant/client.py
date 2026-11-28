@@ -149,6 +149,7 @@ def _transport_for_protocol(
     noise_state_dir: str | None = None,
     self_signed: bool = False,
     session: Any = None,
+    session_id: str | None = None,
 ) -> Transport:
     kwargs: dict[str, Any] = {
         "useragent": useragent,
@@ -157,6 +158,8 @@ def _transport_for_protocol(
         "send_timeout": send_timeout,
         "noise_state_dir": noise_state_dir,
     }
+    if session_id is not None:
+        kwargs["session_id"] = session_id
     if protocol == "https":
         return HiveMindHTTPTransport(identity, self_signed=self_signed, session=session, **kwargs)
     if protocol == "wss":
@@ -179,6 +182,8 @@ log = logging.getLogger("thalovant.client")
 
 # Poll admitted readiness without extending the caller's connect deadline.
 _SETTLE_POLL = 0.02
+#: How often a due reclaim looks again while a reply is still being waited for.
+_RECLAIM_RECHECK_SECONDS = 1.0
 #: After the hub drops a link, the first redial waits about this long
 #: (jittered x0.5-1.5), doubling to the ceiling. It is the ladder
 #: hivemind-bus-client ran under 0.8.7's WebSocket transport: a client that
@@ -388,7 +393,10 @@ class AsyncThalovantClient:
         noise_state_dir: str | None = None,
         self_signed: bool = False,
         session: Any = None,
+        hub_session_id: str | None = None,
     ) -> None:
+        if hub_session_id is not None and transport is not None:
+            raise ValueError("Give hub_session_id to the transport you build, not to the client.")
         self._identity = identity
         self.useragent = useragent
         # Certificate checking is on unless the caller turns it off for a
@@ -414,6 +422,7 @@ class AsyncThalovantClient:
             noise_state_dir=noise_state_dir,
             self_signed=self_signed,
             session=session,
+            session_id=hub_session_id,
         )
         self._link: _NativeLink | _SyncLink = _link_for(self._transport)
         self._connected = False
@@ -451,6 +460,8 @@ class AsyncThalovantClient:
         self._background: set[asyncio.Future[Any]] = set()
         #: Redials after the hub drops the link; see _redial_after_drops().
         self._supervisor: asyncio.Future[Any] | None = None
+        #: Takes the hub session id back after a lost link; see _reclaim_name().
+        self._reclaimer: asyncio.Future[Any] | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         #: The class whose conversation limits apply: a sync client's.
         self._limits: type | None = None
@@ -492,6 +503,7 @@ class AsyncThalovantClient:
             self._bind_loop_objects()
             self._background = set()
             self._supervisor = None
+            self._reclaimer = None
         return loop
 
     def _closed(self) -> asyncio.Event:
@@ -826,11 +838,34 @@ class AsyncThalovantClient:
         current = self._supervisor
         if current is None or current.done():
             self._supervisor = self._keep(asyncio.ensure_future(self._redial_after_drops()))
+        reclaimer = self._reclaimer
+        if self._link_reclaim_in() is not None and (reclaimer is None or reclaimer.done()):
+            self._reclaimer = self._keep(asyncio.ensure_future(self._reclaim_name()))
 
     def _stop_supervisor(self) -> None:
-        supervisor, self._supervisor = self._supervisor, None
-        if supervisor is not None and supervisor is not asyncio.current_task():
-            supervisor.cancel()
+        for task in (self._supervisor, self._reclaimer):
+            if task is not None and task is not asyncio.current_task():
+                task.cancel()
+        self._supervisor = self._reclaimer = None
+
+    def _link_reclaim_in(self) -> float | None:
+        reclaim_in = getattr(self._link, "reclaim_in", None)
+        return None if reclaim_in is None else reclaim_in()
+
+    async def _reclaim_name(self) -> None:
+        """Once the hub has let a lost link go, dial again to be known by the
+        hub session id again (see ``hub_session_id``). The redial is the one a
+        dropped link gets, so it waits for no answer still owed to a caller."""
+        generation = self._connection_generation
+        while True:
+            due = self._link_reclaim_in()
+            if due is None or generation != self._connection_generation or self._closing:
+                return
+            if due <= 0 and self._connected and not self._connection_lock.locked() and not self._active_reply_ids:
+                break
+            await asyncio.sleep(max(due, _RECLAIM_RECHECK_SECONDS))
+        log.debug("hub link: dialling again to take its session id back")
+        await self._link.drop_to_reclaim()  # type: ignore[union-attr]
 
     async def _redial_after_drops(self) -> None:
         """Get a dropped link back, on the ladder 0.8.7's WebSocket library ran.
@@ -2462,6 +2497,7 @@ class ThalovantClient:
         transport: Transport | None = None,
         noise_state_dir: str | None = None,
         self_signed: bool = False,
+        hub_session_id: str | None = None,
     ) -> None:
         core = AsyncThalovantClient(
             identity,
@@ -2477,6 +2513,7 @@ class ThalovantClient:
             transport=transport,
             noise_state_dir=noise_state_dir,
             self_signed=self_signed,
+            hub_session_id=hub_session_id,
         )
         runner = _LoopThread("thalovant-client")
         callbacks = _CallbackThread("thalovant-handlers")

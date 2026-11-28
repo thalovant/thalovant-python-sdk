@@ -62,6 +62,7 @@ __all__ = [
 
 log = logging.getLogger("thalovant.transport")
 
+_SESSION_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,128}")
 _URL_QUERY_RE = re.compile(r"\?\S+")
 
 #: Hive frame kinds handed to ``on_hive_message`` subscribers. ``query`` and
@@ -181,7 +182,29 @@ _MAX_FRAME = 256 * 1024
 #: its pong has not come back within half of it.
 WSS_HEARTBEAT_SECONDS = 20.0
 
+#: How long a hub may go on holding a WebSocket whose other end is gone: it
+#: pings every 30 s and waits 20 s for the answer, plus room for a slow link.
+HUB_LETS_GO_SECONDS = 65.0
+
+#: When a link under a lasting session id last ended without the hub closing
+#: it, by session id. Outlives the client: a rebuilt one connects under the
+#: same name.
+_UNCONFIRMED_ENDS: dict[str, float] = {}
+
 Handler = Callable[[Any], Any]
+
+
+def check_session_id(session_id: str | None) -> str | None:
+    """A caller's own hub session id, refused when a hub could not use it as a name."""
+    if session_id is None:
+        return None
+    # "default" is the hub's own session, and "::" separates the parts of the
+    # name a hub files the connection under.
+    if not isinstance(session_id, str) or session_id == "default" or not _SESSION_ID_RE.fullmatch(session_id):
+        raise ValueError(
+            "A hub session id is 1 to 128 ASCII letters, digits, dots, hyphens or underscores, and not 'default'."
+        )
+    return session_id
 
 
 def _hello(session_id: str, site_id: str | None) -> dict[str, Any]:
@@ -213,10 +236,12 @@ def _elapsed_ms(start: float, end: float) -> float:
 class _Closed(Exception):
     """The carrier closed; ``refused`` says whether that is a verdict."""
 
-    def __init__(self, code: int | None, *, refused: bool) -> None:
+    def __init__(self, code: int | None, *, refused: bool, by_hub: bool = False) -> None:
         super().__init__(f"closed ({code})")
         self.code = code
         self.refused = refused
+        #: Whether a close frame arrived, so the hub knows the link is over.
+        self.by_hub = by_hub
 
 
 class AsyncHiveMindTransport:
@@ -242,6 +267,7 @@ class AsyncHiveMindTransport:
         noise_state_dir: str | None = None,
         self_signed: bool = False,
         session: aiohttp.ClientSession | None = None,
+        session_id: str | None = None,
         **_: Any,
     ) -> None:
         self.identity = identity
@@ -268,7 +294,12 @@ class AsyncHiveMindTransport:
         self._connect_started = 0.0
         self._transport_opened = 0.0
         self._connection_info = ThalovantConnectionInfo()
-        self.session_id = self._new_session_id()
+        #: The caller's session id, kept for every connection; None for a new
+        #: one each time.
+        self.lasting_session_id = check_session_id(session_id)
+        self.session_id = self.lasting_session_id or self._new_session_id()
+        #: When the live connection is worth replacing; see reclaim_in().
+        self._reclaim_at: float | None = None
         self._bus_handlers: dict[str, list[Handler]] = {}
         self._hive_handlers: dict[str, list[Handler]] = {}
         self._binary_handlers: list[Handler] = []
@@ -632,7 +663,7 @@ class AsyncHiveMindTransport:
                 # imports aiohttp: both off the loop.
                 self._protocol = await loop.run_in_executor(None, self._prepare)
                 self._check(generation)
-            self.session_id = self._new_session_id()
+            self.session_id = self.lasting_session_id or self._new_session_id()
             self._protocol.hello = _hello(self.session_id, self.identity.site_id)
             self._protocol.reset()
             self.closed_refused = False
@@ -642,6 +673,7 @@ class AsyncHiveMindTransport:
             self._connecting = False
             self._transport_connected = True
             self._complete_handshake()
+            self._plan_reclaim(carrier)
             self.stopped.clear()
             carrier.start()
             self._reader = asyncio.ensure_future(self._read(carrier, generation))
@@ -731,11 +763,14 @@ class AsyncHiveMindTransport:
         # session's keys: once it has, it accepted the credentials, and no
         # close after that is a refusal.
         authenticated = False
+        # Whether the hub itself closed the link, so no longer holds it.
+        hub_closed = False
         try:
             while generation == self._generation:
                 try:
                     raw = await carrier.receive(None, handshake=False)
                 except _Closed as closed:
+                    hub_closed = closed.by_hub
                     self._note_refusal(closed.refused and not authenticated)
                     error = ThalovantConnectionError(
                         f"HiveMind {self.carrier_name} connection closed ({closed.code})."
@@ -757,6 +792,8 @@ class AsyncHiveMindTransport:
         finally:
             if generation == self._generation and self._transport_connected:
                 self._transport_connected = False
+                if not hub_closed:
+                    self._note_unconfirmed_end(carrier)
                 if error is not None:
                     self._fail_connection(error)
                 else:
@@ -841,6 +878,9 @@ class AsyncHiveMindTransport:
                 raise ThalovantConnectionError("Connection cleanup is already in progress.")
             return
         carrier = self._failed_cleanup[0] if self._failed_cleanup is not None else self._carrier
+        if carrier is not None and self._transport_connected:
+            # Closing says nothing about whether the hub heard it.
+            self._note_unconfirmed_end(carrier)
         self._carrier = None
         self._generation += 1
         self._connecting = False
@@ -859,6 +899,60 @@ class AsyncHiveMindTransport:
             self._closing = False
             self.stopped.set()
             await self.release_session()
+
+    # -- a lasting name -------------------------------------------------------------
+    #
+    # A hub files a connection under the client's name and session id, and sends
+    # what it has to say later -- a reminder -- to exactly that. It never lets a
+    # second connection take a name that is still in use: it adds a suffix of its
+    # own. So a client that dials back before the hub has noticed the old link is
+    # gone gets a name nothing was addressed to, and keeps it for as long as that
+    # connection lasts. Dialling once more, after the hub has surely let go, takes
+    # the name back. The hub does not say which name it gave, so this goes by time.
+
+    def _note_unconfirmed_end(self, carrier: Any) -> None:
+        if self.lasting_session_id is not None and carrier.is_socket:
+            _UNCONFIRMED_ENDS[self.lasting_session_id] = time.monotonic()
+
+    def _plan_reclaim(self, carrier: Any) -> None:
+        self._reclaim_at = None
+        if self.lasting_session_id is None or not carrier.is_socket:
+            return
+        ended = _UNCONFIRMED_ENDS.get(self.lasting_session_id)
+        if ended is not None and time.monotonic() < ended + HUB_LETS_GO_SECONDS:
+            self._reclaim_at = ended + HUB_LETS_GO_SECONDS
+
+    def reclaim_in(self) -> float | None:
+        """Seconds until this connection is worth replacing to take its name back.
+
+        None when it is not: no lasting session id, no live connection, or one
+        opened after the hub had let any earlier one go.
+        """
+        if self._reclaim_at is None or not self._transport_connected:
+            return None
+        return max(0.0, self._reclaim_at - time.monotonic())
+
+    async def drop_to_reclaim(self) -> None:
+        """Close the live connection and report the link as dropped, so that
+        whoever dials a dropped link again dials this one."""
+        self._own()
+        carrier = self._carrier
+        if carrier is None or not self._transport_connected or self._connecting or self._closing:
+            return
+        self._reclaim_at = None
+        self._transport_connected = False
+        reader, self._reader = self._reader, None
+        if reader is not None and not reader.done() and reader is not asyncio.current_task():
+            reader.cancel()
+            with contextlib.suppress(BaseException):
+                await reader
+        self._mark_closed()
+        try:
+            with contextlib.suppress(Exception):
+                await carrier.close_socket()
+            await self._close_owned_session()
+        finally:
+            self.stopped.set()
 
     # -- sending --------------------------------------------------------------------
 
@@ -913,6 +1007,8 @@ class AsyncHiveMindTransport:
 
     def _fail_live(self, carrier: Any, error: BaseException) -> None:
         if carrier is self._carrier:
+            if self._transport_connected:
+                self._note_unconfirmed_end(carrier)
             self._transport_connected = False
             self._fail_connection(error)
             self.stopped.set()
@@ -1071,7 +1167,7 @@ class _WSSCarrier:
             code = None
         if code == 0:
             code = _NO_STATUS  # aiohttp's reading of a close frame with no status
-        raise _Closed(code, refused=close_refuses(code))
+        raise _Closed(code, refused=close_refuses(code), by_hub=message.type is _aio().WSMsgType.CLOSE)
 
     async def send(self, frame: str | bytes, timeout: float) -> None:
         ws = self._ws

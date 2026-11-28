@@ -1,0 +1,263 @@
+"""A lasting hub session id: the name a hub files a connection under, so what it says later --
+a reminder -- still arrives after a reconnect."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+
+import pytest
+
+import thalovant._hive as hive_module
+import thalovant.client as client_module
+from fake_hub import HubThread, speak_back
+from thalovant import AsyncThalovantClient, HubSession, ThalovantClient
+
+NAME = "kitchen-speaker-0123456789abcdef"
+HOLD = 0.6
+
+
+@pytest.fixture
+def hub():
+    running = HubThread()
+    running.hub.responder = speak_back
+    yield running
+    running.close()
+
+
+@pytest.fixture(autouse=True)
+def quick(monkeypatch):
+    monkeypatch.setattr(hive_module, "HUB_LETS_GO_SECONDS", HOLD)
+    monkeypatch.setattr(hive_module, "_UNCONFIRMED_ENDS", {})
+    monkeypatch.setattr(client_module, "_REDIAL_FIRST_SECONDS", 0.05)
+    monkeypatch.setattr(client_module, "_RECLAIM_RECHECK_SECONDS", 0.05)
+
+
+def _client(hub, tmp_path, record=None, **kwargs):
+    record = record or hub.hub.register()
+    return ThalovantClient(hub.hub.identity(record), noise_state_dir=str(tmp_path / "noise"),
+                           reply_settle_seconds=0.05, **kwargs)
+
+
+def _until(check, why, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while not check():
+        assert time.monotonic() < deadline, why
+        time.sleep(0.01)
+
+
+def _lose(hub, session):
+    """The link ends with no close frame, as a network that went away ends it."""
+
+    async def abort():
+        session.ws._req.transport.abort()
+
+    hub.call(abort)
+
+
+def _declared(session):
+    return session.hello["session"]["session_id"]
+
+
+def test_each_connection_has_a_new_session_id_unless_one_is_given(hub, tmp_path):
+    client = _client(hub, tmp_path)
+    try:
+        client.connect()
+        first = _declared(hub.session())
+        client.close()
+        client.connect()
+        second = _declared(hub.session())
+        assert first != second
+        assert client._core._link.transport.reclaim_in() is None
+    finally:
+        client.close()
+
+
+def test_the_given_session_id_is_every_connections_name(hub, tmp_path):
+    record = hub.hub.register()
+    client = _client(hub, tmp_path, record, hub_session_id=NAME)
+    try:
+        client.connect()
+        first = hub.session()
+        assert _declared(first) == NAME
+        _lose(hub, first)
+        assert _declared(hub.session()) == NAME  # the redial
+        client.close()
+    finally:
+        client.close()
+    rebuilt = _client(hub, tmp_path, record, hub_session_id=NAME)
+    try:
+        rebuilt.connect()
+        assert _declared(hub.session()) == NAME
+        # A message that names no session of its own is filed under it too.
+        rebuilt.emit("thalovant.test", {})
+        session = hub.hub.sessions[-1]
+
+        async def received():
+            message = await asyncio.wait_for(session.received.get(), 5)
+            return message["payload"]["context"]["session"]["session_id"]
+
+        assert hub.call(received) == NAME
+    finally:
+        rebuilt.close()
+
+
+def test_a_lost_link_is_dialled_once_more_after_the_hub_has_let_go(hub, tmp_path):
+    client = _client(hub, tmp_path, hub_session_id=NAME)
+    heard: list[str] = []
+    try:
+        client.connect()
+        client.on("speak", lambda event: heard.append(event.data["utterance"]))
+        first = hub.session()
+        lost = time.monotonic()
+        _lose(hub, first)
+        second = hub.session()  # at once, while the hub may still hold the first
+        assert time.monotonic() - lost < HOLD
+        third = hub.session()  # once more, after it cannot
+        assert time.monotonic() - lost >= HOLD
+        assert _declared(second) == _declared(third) == NAME
+        _until(client._core._link.transport.is_connected, "not back")
+        # Subscriptions came along, and that is the end of it.
+        hub.call(third.send_bus, "speak", {"utterance": "Water the plants."})
+        _until(lambda: heard == ["Water the plants."], "the reminder was not heard")
+        time.sleep(HOLD * 2)
+        assert hub.hub.attempts == 3
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("code", [None, 1001])
+def test_a_link_the_hub_closed_is_not_dialled_twice(hub, tmp_path, code):
+    client = _client(hub, tmp_path, hub_session_id=NAME)
+    try:
+        client.connect()
+        hub.session()
+        hub.call(lambda: hub.hub.drop_all(code=code))
+        hub.session()
+        time.sleep(HOLD * 2)
+        assert hub.hub.attempts == 2
+    finally:
+        client.close()
+
+
+def test_a_long_outage_leaves_nothing_to_take_back(hub, tmp_path, monkeypatch):
+    monkeypatch.setattr(client_module, "_REDIAL_FIRST_SECONDS", HOLD * 4)
+    client = _client(hub, tmp_path, hub_session_id=NAME)
+    try:
+        client.connect()
+        _lose(hub, hub.session())
+        hub.session(timeout=20)
+        time.sleep(HOLD * 2)
+        assert hub.hub.attempts == 2
+    finally:
+        client.close()
+
+
+def test_a_rebuilt_client_takes_the_name_back_too(hub, tmp_path):
+    """HubSession throws a broken client away; the new one connects under the same name."""
+    record = hub.hub.register()
+
+    def connect():
+        client = _client(hub, tmp_path, record, hub_session_id=NAME, auto_reconnect=True)
+        client.connect()
+        return client
+
+    session = HubSession(connect, warm=False)
+    try:
+        session.emit("thalovant.test", {})
+        first = hub.session()
+        held = session._client
+        held.close()  # given up on by the speaker, which says nothing of the hub
+        session.probe()
+        hub.session()
+        hub.session()  # the new client dials again once the first is surely gone
+        assert hub.hub.attempts == 3
+        assert first is not None
+    finally:
+        session.close()
+
+
+def test_the_second_dial_waits_for_an_answer_that_is_owed(hub, tmp_path):
+    release: list[asyncio.Event] = []
+
+    def slow(session, message):
+        if message.get("msg_type") != "bus" or message["payload"]["type"] != "recognizer_loop:utterance":
+            return None
+        context = message["payload"]["context"]
+
+        gate = asyncio.Event()  # on the hub's loop
+        release.append(gate)
+
+        async def answer():
+            await gate.wait()
+            await session.send_bus("speak", {"utterance": "Done."}, context)
+            await session.send_bus("ovos.utterance.handled", {}, context)
+
+        asyncio.ensure_future(answer())
+        return None
+
+    hub.hub.responder = slow
+
+    async def exercise():
+        record = hub.hub.register()
+        client = AsyncThalovantClient(hub.hub.identity(record), noise_state_dir=str(tmp_path / "noise"),
+                                      reply_settle_seconds=0.05, hub_session_id=NAME)
+        loop = asyncio.get_running_loop()
+        try:
+            await client.connect()
+            first = await loop.run_in_executor(None, hub.session)
+            await loop.run_in_executor(None, _lose, hub, first)
+            await loop.run_in_executor(None, hub.session)
+            asking = asyncio.ensure_future(client.ask("take your time", timeout=10))
+            await asyncio.sleep(HOLD * 2)
+            assert hub.hub.attempts == 2
+            hub.loop.call_soon_threadsafe(release[0].set)
+            assert (await asking).text == "Done."
+            await loop.run_in_executor(None, hub.session)
+            assert hub.hub.attempts == 3
+        finally:
+            await client.close()
+
+    asyncio.run(exercise())
+
+
+def test_without_auto_reconnect_nothing_is_dialled_again(hub, tmp_path):
+    record = hub.hub.register()
+    client = _client(hub, tmp_path, record, hub_session_id=NAME, auto_reconnect=False)
+    try:
+        client.connect()
+        _lose(hub, hub.session())
+        _until(lambda: not client._core._link.transport.is_connected(), "never noticed")
+        client.connect()
+        hub.session()
+        time.sleep(HOLD * 2)
+        assert hub.hub.attempts == 2
+    finally:
+        client.close()
+
+
+def test_close_stops_the_second_dial(hub, tmp_path):
+    client = _client(hub, tmp_path, hub_session_id=NAME)
+    try:
+        client.connect()
+        _lose(hub, hub.session())
+        hub.session()
+    finally:
+        client.close()
+    time.sleep(HOLD * 2)
+    assert hub.hub.attempts == 2
+
+
+@pytest.mark.parametrize("name", ["", "default", "a::b", "has space", "x" * 129, "café", 7])
+def test_a_name_a_hub_could_not_use_is_refused(hub, tmp_path, name):
+    with pytest.raises(ValueError, match="hub session id"):
+        _client(hub, tmp_path, hub_session_id=name)
+
+
+def test_a_transport_of_the_callers_own_takes_the_name_itself(hub, tmp_path):
+    record = hub.hub.register()
+    identity = hub.hub.identity(record)
+    transport = hive_module.AsyncHiveMindWSSTransport(identity, useragent="test", session_id=NAME)
+    assert transport.session_id == NAME
+    with pytest.raises(ValueError, match="to the transport"):
+        ThalovantClient(identity, transport=transport, hub_session_id=NAME)
