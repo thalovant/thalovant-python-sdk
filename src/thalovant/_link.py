@@ -96,12 +96,6 @@ class NativeLink:
     def session_token(self) -> Any:
         return self.transport.session_token()
 
-    def reclaim_in(self) -> float | None:
-        return self.transport.reclaim_in()
-
-    async def drop_to_reclaim(self) -> None:
-        await self.transport.drop_to_reclaim()
-
     def supports_query(self) -> bool:
         return True
 

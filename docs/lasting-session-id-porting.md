@@ -18,19 +18,13 @@ arises.
 
 ## What to build
 
-1. An optional session id, validated as 1 to 128 of `A-Za-z0-9._-` and not
-   `default`, used in every HELLO and as the default session of outgoing
-   messages.
-2. When it is given, for WebSocket links only:
-   - Note, per hub and id, when a link ends without a close frame from the hub:
-     a read error, a failed send, the client's own close.
-   - A connection opened within 65 s of that is replaced once, no sooner than
-     65 s after it.
-   - Replace it only when idle: nothing sent or received for 10 s, and no call
-     waiting for an answer or an event.
-   - Never replace one that has carried an utterance (also wrapped for the
-     mesh): later answers are addressed to its name.
-   - Close it while still reading, so the hub's close frame is seen; if none
-     comes, note the end as above. Then dial at once, without the backoff.
+An optional session id, validated as 1 to 128 of `A-Za-z0-9._-` and not
+`default`, used in every HELLO and as the default session of outgoing messages.
+The application makes it once and saves it.
+
+Do not add a second reconnect to take back a suffixed name. Python tried it and
+two reviews showed it could drop replies that would otherwise arrive: a client
+cannot know what is still owed to the connection it has. The suffix case needs
+the hub to hand a name to the newest connection of the same client.
 
 The reference tests are `tests/test_hub_session_id.py`.
