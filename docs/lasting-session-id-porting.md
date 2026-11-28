@@ -20,7 +20,9 @@ arises.
 
 An optional session id, validated as 1 to 128 of `A-Za-z0-9._-` and not
 `default`, used in every HELLO and as the default session of outgoing messages.
-The application makes it once and saves it.
+The application makes it once and saves it. The user agent is part of the name
+as well: an application that uses the id sets a user agent without a version in
+it, and the documentation says so.
 
 Do not add a second reconnect to take back a suffixed name. Python tried it and
 two reviews showed it could drop replies that would otherwise arrive: a client

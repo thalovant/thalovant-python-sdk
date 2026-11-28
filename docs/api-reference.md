@@ -25,25 +25,33 @@ only for a development hub).
 #### A lasting hub session id
 
 A hub sends what it has to say later, such as a reminder, to the connection that
-asked for it, by that connection's name. Part of the name is a session id, and by
-default every connection takes a new one: after a reconnect, the reminder has
+asked for it, by that connection's name. The name holds the `useragent` and a
+session id. By default every WebSocket or HTTPS connection takes a new session id
+(MQTT: one for each transport object), so after a reconnect the reminder has
 nowhere to go. A device that stays on one hub gives its own id and keeps it for
-life:
+life, with a `useragent` that never changes:
 
 ```python
-client = ThalovantClient(identity, hub_session_id=saved_id)
+client = ThalovantClient(identity, useragent="kitchen-speaker", hub_session_id=saved_id)
 ```
 
+- Set `useragent` too. The default one carries the SDK version, so the next
+  upgrade would change the name.
 - Make it once, for example `f"kitchen-{uuid.uuid4().hex}"`, and save it. It is
   1 to 128 ASCII letters, digits, dots, hyphens or underscores, not `default`.
 - Give it to one running client only. The hub renames a second connection that
   asks for a name in use, so a one-off command beside a running service takes
   none.
-- One case remains. When a WebSocket link dies without either end saying so, the
-  hub can take about a minute to notice. A client that is back sooner is renamed
-  for as long as that connection lasts: what was set under the plain name does
-  not reach it, and is dropped if it falls due then. The next connection after
-  that minute has the plain name again.
+- It does not queue anything: what falls due while the device is not connected is
+  dropped.
+- When a WebSocket link dies without either end saying so, the hub can take about
+  a minute to notice. A client that is back sooner is renamed for as long as that
+  connection lasts. What was set under the plain name does not reach it, and is
+  dropped if it falls due then; what is set on the renamed connection arrives
+  while it lasts and not after it. The next connection after that minute has the
+  plain name again.
+- An answer that outlives its `ask()` now reaches the next connection's
+  subscribers, where before it was lost.
 - Treat the id like the identity file. Someone with the same credentials who
   knows it can take the name while your device is away and receive what is sent
   to it. Do not copy it to a second device.
