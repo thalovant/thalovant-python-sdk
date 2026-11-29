@@ -37,6 +37,7 @@ from .errors import (
     ThalovantConnectionError,
     ThalovantHubKeyChangedError,
     ThalovantHubRefusedError,
+    ThalovantNoReplyError,
     ThalovantRuntimeError,
     ThalovantTimeoutError,
 )
@@ -414,8 +415,9 @@ class HubSession:
             client = self._ensure()
             try:
                 return getattr(client, method)(*args, **kwargs)
-            except ThalovantRuntimeError:
-                # A remote refusal proves a live, authenticated session.
+            except (ThalovantRuntimeError, ThalovantNoReplyError):
+                # A refusal, or a request handled with nothing to say: either one
+                # is the hub answering, which proves a live, authenticated session.
                 raise
             except Exception:
                 self._drop(client)
@@ -713,8 +715,9 @@ class AsyncHubSession:
         client = self._client
         try:
             return await getattr(client, method)(*args, **kwargs)
-        except ThalovantRuntimeError:
-            # A remote refusal proves a live, authenticated session.
+        except (ThalovantRuntimeError, ThalovantNoReplyError):
+            # A refusal, or a request handled with nothing to say: either one is
+            # the hub answering, which proves a live, authenticated session.
             raise
         except Exception:
             async with self._guard():

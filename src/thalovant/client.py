@@ -57,6 +57,7 @@ from .conversation import AsyncThalovantConversation, ThalovantConversation
 from .errors import (
     ThalovantConnectionError,
     ThalovantHubRefusedError,  # noqa: F401 - thalovant.client has always offered it
+    ThalovantNoReplyError,
     ThalovantRuntimeError,
     ThalovantTimeoutError,
     ThalovantUnsupportedProtocolError,
@@ -2192,7 +2193,7 @@ class AsyncThalovantClient:
                 # cannot answer from a fault.
                 raise failure_error(failure_event)
             if not fragments:
-                raise ThalovantTimeoutError("Hub finished the query but did not emit a speak reply.")
+                raise ThalovantNoReplyError("Hub finished the query but did not emit a speak reply.")
             reply_session_id = (
                 next(
                     (value for value in (event.session_id for event in events) if value and value.strip()),

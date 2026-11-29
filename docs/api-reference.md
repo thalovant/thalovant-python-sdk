@@ -849,6 +849,7 @@ Diagnostic report:
 - `ThalovantIdentityError`
 - `ThalovantConnectionError`
 - `ThalovantTimeoutError`
+- `ThalovantNoReplyError`
 - `ThalovantRuntimeError`
 - `ThalovantUnsupportedProtocolError`
 

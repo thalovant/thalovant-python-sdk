@@ -16,7 +16,7 @@ from thalovant import (
     ThalovantConnectionError,
     answer_home_requests,
 )
-from thalovant.errors import ThalovantHubRefusedError
+from thalovant.errors import ThalovantHubRefusedError, ThalovantNoReplyError
 
 FAST = HubSessionPolicy(retry_seconds=0.05, retry_ceiling_seconds=0.2, probe_seconds=0.05,
                         probe_down_seconds=0.05, refusal_grace_seconds=0.4)
@@ -268,6 +268,34 @@ def test_a_reply_withdrawn_while_queued_leaves_the_link_up(tmp_path):
             assert hub.attempts == 1  # the same link all along
         finally:
             await client.close()
+            await hub.stop()
+
+    asyncio.run(exercise())
+
+
+def _handled_in_silence(session, message):
+    """What a "stop" gets: handled, and not a word."""
+    if message.get("msg_type") != "bus":
+        return None
+    payload = message["payload"]
+    if payload.get("type") != "recognizer_loop:utterance":
+        return None
+    return session.send_bus("ovos.utterance.handled", {}, payload.get("context") or {})
+
+
+def test_an_ask_handled_with_nothing_to_say_keeps_the_link(tmp_path):
+    async def exercise():
+        hub = await _hub()
+        hub.responder = _handled_in_silence
+        record = hub.register()
+        session = _session(hub, record, tmp_path)
+        try:
+            await session.connect()
+            with pytest.raises(ThalovantNoReplyError):
+                await session.ask("stop", timeout=5)
+            assert session.connected and hub.attempts == 1
+        finally:
+            await session.close()
             await hub.stop()
 
     asyncio.run(exercise())
