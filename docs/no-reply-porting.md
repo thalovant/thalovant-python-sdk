@@ -16,8 +16,9 @@ What Python does now, for the others to match:
 3. A hub that never said it finished is never "no reply". With no speech and
    no failure event, the deadline raises the plain timeout, with words that do
    not claim it finished. This is the easy one to get wrong: a deadline ends
-   the collection too. (Speech or a failure event without the end marker still
-   gives the reply or that failure, as before.)
+   the collection too. (On a bus ask, speech or a failure event without the
+   end marker still gives the reply or that failure, as before. A query needs
+   the marker: without it the deadline is a timeout.)
 4. Record what the handled turn says about the conversation before raising.
    The connection is kept, so stale state would travel with the next ask.
 
