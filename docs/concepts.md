@@ -62,4 +62,7 @@ All SDK exceptions inherit from `ThalovantError`.
 - `ThalovantConnectionError` means the hub endpoint, auth, handshake, or
   transport failed.
 - `ThalovantTimeoutError` means the hub did not answer in time.
+- `ThalovantNoReplyError`, a kind of `ThalovantTimeoutError`, means the hub
+  finished the request and spoke nothing, as it does for "stop". A
+  `HubSession` keeps its link.
 - `ThalovantRuntimeError` means the hub reported a failed request.

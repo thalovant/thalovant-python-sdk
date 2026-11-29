@@ -22,6 +22,15 @@ class ThalovantTimeoutError(ThalovantError):
     """Raised when a hub does not answer before the configured timeout."""
 
 
+class ThalovantNoReplyError(ThalovantTimeoutError):
+    """Raised when the hub finished an ask and spoke nothing.
+
+    The hub did answer: a "stop", or a command that only acts, ends this way.
+    It stays a :class:`ThalovantTimeoutError`, so code written before it keeps
+    working, and a hub session keeps its link on it.
+    """
+
+
 class ThalovantRuntimeError(ThalovantError):
     """Raised when the hub reports that a request could not be handled."""
 

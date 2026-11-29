@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "description": "How an ask ends when nothing is said. The hub marks a request handled (`ovos.utterance.handled` on the bus, `hive.query.complete` for a query) and may speak nothing, as for \"stop\": that is `no_reply`, a kind of timeout error of its own, and a long-lived session keeps its link on it. A hub that never says it finished is never `no_reply`: with no speech and no failure event, the deadline is a plain `timeout`. `events` are delivered in order after the ask is sent, for the ask's own request; then the hub is silent and the ask runs to its end. Use a short deadline.",
+  "cases": [
+    {
+      "name": "handled with nothing said is no reply",
+      "transport": "bus",
+      "events": [
+        {
+          "type": "ovos.utterance.handled",
+          "data": {}
+        }
+      ],
+      "expect": {
+        "kind": "no_reply"
+      }
+    },
+    {
+      "name": "nothing at all before the deadline is a timeout",
+      "transport": "bus",
+      "events": [],
+      "expect": {
+        "kind": "timeout"
+      }
+    },
+    {
+      "name": "speech then handled is a reply",
+      "transport": "bus",
+      "events": [
+        {
+          "type": "speak",
+          "data": {
+            "utterance": "hello"
+          }
+        },
+        {
+          "type": "ovos.utterance.handled",
+          "data": {}
+        }
+      ],
+      "expect": {
+        "kind": "reply",
+        "text": "hello"
+      }
+    },
+    {
+      "name": "an unmatched intent then handled is unanswered",
+      "transport": "bus",
+      "events": [
+        {
+          "type": "ovos.intent.unmatched",
+          "data": {
+            "utterance": "blorp"
+          }
+        },
+        {
+          "type": "ovos.utterance.handled",
+          "data": {}
+        }
+      ],
+      "expect": {
+        "kind": "unanswered"
+      }
+    },
+    {
+      "name": "a completed query with nothing said is no reply",
+      "transport": "query",
+      "events": [
+        {
+          "type": "hive.query.complete",
+          "data": {}
+        }
+      ],
+      "expect": {
+        "kind": "no_reply"
+      }
+    },
+    {
+      "name": "a query never completed is a timeout",
+      "transport": "query",
+      "events": [],
+      "expect": {
+        "kind": "timeout"
+      }
+    }
+  ]
+}

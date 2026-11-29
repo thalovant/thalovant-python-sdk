@@ -786,7 +786,7 @@
       ]
     },
     "refusal": {
-      "description": "What an ask does when the hub refuses it or cannot answer it: a refusal ends the ask at once as a typed error carrying the hub's code, and a spent quota's numbers; an unmatched intent is an unanswered question, not a failure; and a denial with no request id is taken only by the one utterance in flight",
+      "description": "What an ask does when the hub refuses it or cannot answer it: a refusal ends the ask at once as a typed error carrying the hub's code, and a spent quota's numbers; an unmatched intent is an unanswered question, not a failure; and a denial with no request id is taken only by the one utterance in flight. An ask the hub finishes without speaking is a no-reply error of its own, a kind of timeout, on which a session keeps its link; a hub that never says it finished is a plain timeout",
       "files": [
         "src/thalovant/client.py",
         "src/thalovant/errors.py",
@@ -822,10 +822,12 @@
         }
       },
       "tests": [
-        "tests/test_refusal_vectors.py"
+        "tests/test_refusal_vectors.py",
+        "tests/test_no_reply_vectors.py"
       ],
       "vectors": [
-        "refusal-vectors.json"
+        "refusal-vectors.json",
+        "no-reply-vectors.json"
       ]
     },
     "runtime": {
@@ -927,25 +929,44 @@
     }
   },
   "reference": {
-    "conformance": {
-      "api-error-vectors.json": "0800a7ab94a28cb49d44cd022b37c3444d4778af2003fc028f70e38f747c3eb0",
-      "binary-frames.json": "c069cae1e4c3c768bd067f9fa65c2b47f904a6f06682b20155d2ea41765c073c",
-      "binary-vectors.json": "0660c8c368f192764fa761a1b5b787536e81793664c75ba3b1ff8ffe800a74fc",
-      "browser-login-vectors.json": "085a925ee31f2d3987d4935817f8b852d5ccac819f29fc903f012a133d2a2d61",
-      "connection-admission-vectors.json": "a190ebe48fd28d0dc0db0927418ee8d4d2e1a0845580d91c81ed52c75568eec4",
-      "connection-kinds-vectors.json": "87a0b76dbfd8b45e43b0e1685fb8271517cb1c6c0e0ea6b589f30406d4ca86a4",
-      "conversation-vectors.json": "b0fb7576dfad247b3afff168d33ad6d7681b1d9833f87d3e284bbe236e755bf4",
-      "device-login-vectors.json": "9d8729272eb55415da48de2a2652b04cac1792cb5fcd63d3a57cf42358fb03a1",
-      "home-link-vectors.json": "d93d49bdc44c0b2322838e106a4868cc6e11208f01c9ffe3271743c805429f80",
-      "inventory-vectors.json": "30e539024818830bb408798e93e3cc1d64c65df04bcf226b63bf545a1ac0d69b",
-      "link-carrier-vectors.json": "d6941fd5729fd5e8e716bf0351de51786ec2d5068f807806da42852ad7bcb257",
-      "link-keeping-vectors.json": "b26f561526f409175b02247538adabd377f6f6a581bd0777bc1f1e2ec55a7258",
-      "mesh-vectors.json": "16d3cedcc11163cb0e747395eecf11d90ac4440109f4a8f928ffd9d62766af9d",
-      "question-vectors.json": "796984d1ee580cdc7dc80d12b9565b8e0c987c7a3d082ce3fd7a0bdc83c2a80f",
-      "refusal-vectors.json": "8388f62c4618613d0e262ba3f5367e4a83215b70a5834c7e7ec0516934fc57e0",
-      "reply-claim-vectors.json": "9394a4d4579cd655d71fd9983397ecedcdcf0a5b577141111827d1458b33050f"
+    "files": {
+      "src/thalovant/__init__.py": "8826cb05dc286317defc61718fd820b1bdce92d7a881a85cc642b920bd5d0492",
+      "src/thalovant/_aiohttp.py": "93ed34f126f21b53471c1938d2ef3961ae6077623d2387b7a924f349671953b6",
+      "src/thalovant/_hive.py": "90d4651d51c99b8c51e3b665c03c221299db4f06230280e02db8f58d257dabe8",
+      "src/thalovant/_language.py": "9db4ccbb14fcfce375ad8c1d4748d5b2fa49457a70e6fdfcafea417579ad0667",
+      "src/thalovant/_link.py": "1b483dfca852f73d1e1797cfc6f82bc9596952f2efe6dd865377026fbc902470",
+      "src/thalovant/_loop.py": "88ad7c593f4bb548a74fcf09dcc2fc6ded4afdcfd0f61de5166a61bd885cfbbc",
+      "src/thalovant/_loopback.py": "2399815a0844f6ef24a1ba3b978a65e581945ac61b64f561be59cd0e7bd185e3",
+      "src/thalovant/_noise.py": "5a13e3309f84d6761218d46f0ddddaeff9436bd7030c98f36e74eb31e6efbbf6",
+      "src/thalovant/_noise_runtime.py": "5586628a803fc58f3fe9ca2f2674a7c00633cc208c47846ed77f66d3fb378473",
+      "src/thalovant/_wire.py": "f6e589b234ca8a1f369a0d82ccc89bb2bdc95bdad7a140ffd16a7fdd46fef0e7",
+      "src/thalovant/_yaml.py": "14741e3d6aca4d2007eeff8f1d6f1816a38120f5728e8d1db728b493636dc0ff",
+      "src/thalovant/agent.py": "1df7b0b39275054aa9c579bdac4e63a92cba3a6c6db80293b5117649060927b8",
+      "src/thalovant/chat_apps.py": "64d0f88cfb0558fb582e5cdd52ef72c23a2e491df3f0407f05fb009a4cb8951b",
+      "src/thalovant/cli.py": "179e0f7022bbc249167fa3d2e4711fdb1dd05eb900ca2f6e4c729040628e7e37",
+      "src/thalovant/client.py": "ef37e717c96d91c1bc0ef2fd0b02129cc568eca2e137a76dd4890abc7bb9b8dd",
+      "src/thalovant/context.py": "5c6fd2ee632d3750f2a096581e0b40e9dffd63bf28f959248862279fd5db82ae",
+      "src/thalovant/control.py": "bfeabb30f1725d2f82de6af14132c27cf36607de60d5bbf3342239c56d90d3c1",
+      "src/thalovant/conversation.py": "ba2c25e2f44fa41bb37aea61104d85581918cbbdc44f458f07dc098d62825adb",
+      "src/thalovant/errors.py": "3839aacbf92ab0dddbc99885b1938089304c8e9d90be588a1f4b64c91ed2b699",
+      "src/thalovant/events.py": "f2d08216c6993d3374292589f6aa48f3bbf27d97f409cc03af32c37110bf1e95",
+      "src/thalovant/home.py": "934f2618a39f35bd7d95b0ff8544b543e7089f8103aa89a5943c01735ccbefe6",
+      "src/thalovant/hubs.py": "001bfe39919958d10381e3b6601211cd520d58fb7771adcd6ea722f754d70eaa",
+      "src/thalovant/identity.py": "8e8b34d794f14dca7ef42573642eb6ca37cba87f43a3b8027f9c1ab3525c52a0",
+      "src/thalovant/intents.py": "c1635476545bb0e6f9ad251bcfbe8097aa486627403a32d90fcfe29c6280d54d",
+      "src/thalovant/intercom.py": "b88a83f81b4630027b00d7382794cd6c416188913e14704205e35fdfd0500c86",
+      "src/thalovant/inventory.py": "4a5074289d34881d41253ea932df754461a3f954f0654c001a76054ec507dc49",
+      "src/thalovant/listing.py": "25c57189d7b19a3154ba829e35651e76b3f2d8cc93df5a7527d719103fa9a3df",
+      "src/thalovant/models.py": "029daed0271aa321ceb8e3d5f94541c0f43152eaeaf32146f68f053248ae660c",
+      "src/thalovant/native_auth.py": "d69337afdec3b00daaadeb2ad34b46d760330c06ae2a0a0c0941a3e40cd52f23",
+      "src/thalovant/protocols.py": "44b433337d4a6bdf6888e5070fb5e0f5176186e77378aa999ebdc28c0a5ec751",
+      "src/thalovant/rich.py": "7b4046ead3abca687e7cd353e653ced2e60b66f6d0b8b776367e8172fe218beb",
+      "src/thalovant/session.py": "62dfe1b187e1ce648fcd9899659439123de8d1ed0682f8b4f42ced3b4b2f1f54",
+      "src/thalovant/subscriptions.py": "69f4f2c03a0824912c35a29b9f3ac4e72ba4ad98d88da0ef337467b10cb826a3",
+      "src/thalovant/transport.py": "5e7c9ca7cd29713536a274383c1b5c2876a3a617fcc1cc1236b492204446542c"
     },
     "dependencies": {
+      "requires-python": ">=3.10",
       "dependencies": [
         "aiohttp>=3.11",
         "cryptography>=48.0.1,<49.0.0; sys_platform == 'darwin' and platform_machine == 'x86_64'",
@@ -961,44 +982,26 @@
         "listing": [
           "thalovant-languages>=0.3.0"
         ]
-      },
-      "requires-python": ">=3.10"
+      }
     },
-    "files": {
-      "src/thalovant/__init__.py": "b1f5b967acedf8c0722aeb27051b0265a128c200fbc68dded317164596c28eb4",
-      "src/thalovant/_aiohttp.py": "93ed34f126f21b53471c1938d2ef3961ae6077623d2387b7a924f349671953b6",
-      "src/thalovant/_hive.py": "90d4651d51c99b8c51e3b665c03c221299db4f06230280e02db8f58d257dabe8",
-      "src/thalovant/_language.py": "9db4ccbb14fcfce375ad8c1d4748d5b2fa49457a70e6fdfcafea417579ad0667",
-      "src/thalovant/_link.py": "1b483dfca852f73d1e1797cfc6f82bc9596952f2efe6dd865377026fbc902470",
-      "src/thalovant/_loop.py": "88ad7c593f4bb548a74fcf09dcc2fc6ded4afdcfd0f61de5166a61bd885cfbbc",
-      "src/thalovant/_loopback.py": "2399815a0844f6ef24a1ba3b978a65e581945ac61b64f561be59cd0e7bd185e3",
-      "src/thalovant/_noise.py": "5a13e3309f84d6761218d46f0ddddaeff9436bd7030c98f36e74eb31e6efbbf6",
-      "src/thalovant/_noise_runtime.py": "5586628a803fc58f3fe9ca2f2674a7c00633cc208c47846ed77f66d3fb378473",
-      "src/thalovant/_wire.py": "f6e589b234ca8a1f369a0d82ccc89bb2bdc95bdad7a140ffd16a7fdd46fef0e7",
-      "src/thalovant/_yaml.py": "14741e3d6aca4d2007eeff8f1d6f1816a38120f5728e8d1db728b493636dc0ff",
-      "src/thalovant/agent.py": "1df7b0b39275054aa9c579bdac4e63a92cba3a6c6db80293b5117649060927b8",
-      "src/thalovant/chat_apps.py": "64d0f88cfb0558fb582e5cdd52ef72c23a2e491df3f0407f05fb009a4cb8951b",
-      "src/thalovant/cli.py": "179e0f7022bbc249167fa3d2e4711fdb1dd05eb900ca2f6e4c729040628e7e37",
-      "src/thalovant/client.py": "e6f9f829bf0b35f2c011390d30cad675efe294aa6610f6aaa4752e54c90953a9",
-      "src/thalovant/context.py": "5c6fd2ee632d3750f2a096581e0b40e9dffd63bf28f959248862279fd5db82ae",
-      "src/thalovant/control.py": "bfeabb30f1725d2f82de6af14132c27cf36607de60d5bbf3342239c56d90d3c1",
-      "src/thalovant/conversation.py": "ba2c25e2f44fa41bb37aea61104d85581918cbbdc44f458f07dc098d62825adb",
-      "src/thalovant/errors.py": "97f1995c6c3f07eafbc0d2bc9c4191ea005dd4f30059ea9f7dfd5af188c99f1b",
-      "src/thalovant/events.py": "f2d08216c6993d3374292589f6aa48f3bbf27d97f409cc03af32c37110bf1e95",
-      "src/thalovant/home.py": "934f2618a39f35bd7d95b0ff8544b543e7089f8103aa89a5943c01735ccbefe6",
-      "src/thalovant/hubs.py": "001bfe39919958d10381e3b6601211cd520d58fb7771adcd6ea722f754d70eaa",
-      "src/thalovant/identity.py": "8e8b34d794f14dca7ef42573642eb6ca37cba87f43a3b8027f9c1ab3525c52a0",
-      "src/thalovant/intents.py": "c1635476545bb0e6f9ad251bcfbe8097aa486627403a32d90fcfe29c6280d54d",
-      "src/thalovant/intercom.py": "b88a83f81b4630027b00d7382794cd6c416188913e14704205e35fdfd0500c86",
-      "src/thalovant/inventory.py": "4a5074289d34881d41253ea932df754461a3f954f0654c001a76054ec507dc49",
-      "src/thalovant/listing.py": "25c57189d7b19a3154ba829e35651e76b3f2d8cc93df5a7527d719103fa9a3df",
-      "src/thalovant/models.py": "029daed0271aa321ceb8e3d5f94541c0f43152eaeaf32146f68f053248ae660c",
-      "src/thalovant/native_auth.py": "d69337afdec3b00daaadeb2ad34b46d760330c06ae2a0a0c0941a3e40cd52f23",
-      "src/thalovant/protocols.py": "44b433337d4a6bdf6888e5070fb5e0f5176186e77378aa999ebdc28c0a5ec751",
-      "src/thalovant/rich.py": "7b4046ead3abca687e7cd353e653ced2e60b66f6d0b8b776367e8172fe218beb",
-      "src/thalovant/session.py": "39813d00a928ede9bbeaf23bfbe4c5f0df8a19a60afd5ded6d5f176a60bdf3f5",
-      "src/thalovant/subscriptions.py": "69f4f2c03a0824912c35a29b9f3ac4e72ba4ad98d88da0ef337467b10cb826a3",
-      "src/thalovant/transport.py": "5e7c9ca7cd29713536a274383c1b5c2876a3a617fcc1cc1236b492204446542c"
+    "conformance": {
+      "api-error-vectors.json": "0800a7ab94a28cb49d44cd022b37c3444d4778af2003fc028f70e38f747c3eb0",
+      "binary-frames.json": "c069cae1e4c3c768bd067f9fa65c2b47f904a6f06682b20155d2ea41765c073c",
+      "binary-vectors.json": "0660c8c368f192764fa761a1b5b787536e81793664c75ba3b1ff8ffe800a74fc",
+      "browser-login-vectors.json": "085a925ee31f2d3987d4935817f8b852d5ccac819f29fc903f012a133d2a2d61",
+      "connection-admission-vectors.json": "a190ebe48fd28d0dc0db0927418ee8d4d2e1a0845580d91c81ed52c75568eec4",
+      "connection-kinds-vectors.json": "87a0b76dbfd8b45e43b0e1685fb8271517cb1c6c0e0ea6b589f30406d4ca86a4",
+      "conversation-vectors.json": "b0fb7576dfad247b3afff168d33ad6d7681b1d9833f87d3e284bbe236e755bf4",
+      "device-login-vectors.json": "9d8729272eb55415da48de2a2652b04cac1792cb5fcd63d3a57cf42358fb03a1",
+      "home-link-vectors.json": "d93d49bdc44c0b2322838e106a4868cc6e11208f01c9ffe3271743c805429f80",
+      "inventory-vectors.json": "30e539024818830bb408798e93e3cc1d64c65df04bcf226b63bf545a1ac0d69b",
+      "link-carrier-vectors.json": "d6941fd5729fd5e8e716bf0351de51786ec2d5068f807806da42852ad7bcb257",
+      "link-keeping-vectors.json": "b26f561526f409175b02247538adabd377f6f6a581bd0777bc1f1e2ec55a7258",
+      "mesh-vectors.json": "16d3cedcc11163cb0e747395eecf11d90ac4440109f4a8f928ffd9d62766af9d",
+      "no-reply-vectors.json": "f537f4fb6d7e8724749f43241d0669847acab05390fc780ab2f262f75987a83e",
+      "question-vectors.json": "796984d1ee580cdc7dc80d12b9565b8e0c987c7a3d082ce3fd7a0bdc83c2a80f",
+      "refusal-vectors.json": "8388f62c4618613d0e262ba3f5367e4a83215b70a5834c7e7ec0516934fc57e0",
+      "reply-claim-vectors.json": "9394a4d4579cd655d71fd9983397ecedcdcf0a5b577141111827d1458b33050f"
     }
   },
   "reference_history": [
@@ -1050,7 +1053,8 @@
     "6dfb3bb31ac7590591febef1c4d8372984ca6cdad4700381f869db30c38452df",
     "a0722fec2c5404d1b822e17b9da787370ad7630026c85c25d02f10dc66e8d003",
     "8687c8429e2827ce098a22bfcdeee6545b8bfdf4a18d2ff4c1371eeb477b487c",
-    "45c675d3175249f07bc73589f88f049c8dbec34f0064515c8b176d5ef03c89fd"
+    "45c675d3175249f07bc73589f88f049c8dbec34f0064515c8b176d5ef03c89fd",
+    "5a17762611ba15c973d9561fafae4136ee77dbde90be8997a190074164965975"
   ],
   "schema_version": 1
 }

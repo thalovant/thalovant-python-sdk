@@ -9,7 +9,12 @@ from types import SimpleNamespace
 import pytest
 
 from thalovant import HubSession, HubSessionPolicy, OriginPreference, hub_hostname, preferred_origin
-from thalovant.errors import ThalovantPolicyDeniedError, ThalovantRuntimeError, ThalovantTimeoutError
+from thalovant.errors import (
+    ThalovantNoReplyError,
+    ThalovantPolicyDeniedError,
+    ThalovantRuntimeError,
+    ThalovantTimeoutError,
+)
 from thalovant.session import alive
 
 
@@ -389,3 +394,17 @@ def test_origin_rejects_unbounded_or_busy_loop_budgets(value):
 def test_hub_hostname_handles_ipv6_and_invalid_urls():
     assert hub_hostname("[::1]:443/path") == "::1"
     assert hub_hostname("wss://[broken") == ""
+
+
+def test_a_request_handled_with_nothing_to_say_keeps_the_session():
+    """"Stop" ends this way. Dropped, every stop cost a reconnect, and a
+    reminder sent in the gap was lost."""
+    def nothing_to_say(text, **kwargs):
+        raise ThalovantNoReplyError("Hub finished the query but did not emit a speak reply.")
+    client = _client(ask=nothing_to_say)
+    built = []
+    session = _session(lambda: built.append(client) or client)
+    for _ in range(2):
+        with pytest.raises(ThalovantTimeoutError):
+            session.ask("stop")
+    assert session.held and client.closed == 0 and len(built) == 1
