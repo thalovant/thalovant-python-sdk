@@ -13,11 +13,15 @@ What Python does now, for the others to match:
    A hub that answered is a live hub; closing the link loses whatever the hub
    sends while the next one is built.
 
-3. A hub that never said it finished raises the plain timeout, with words
-   that do not claim it finished. This is the easy one to get wrong: a deadline
-   ends the collection too.
+3. A hub that never said it finished is never "no reply". With no speech and
+   no failure event, the deadline raises the plain timeout, with words that do
+   not claim it finished. This is the easy one to get wrong: a deadline ends
+   the collection too. (Speech or a failure event without the end marker still
+   gives the reply or that failure, as before.)
+4. Record what the handled turn says about the conversation before raising.
+   The connection is kept, so stale state would travel with the next ask.
 
-Where the other SDKs have no session wrapper, only points 1 and 3 apply.
+Where an SDK has no session wrapper, point 2 does not apply.
 
 Shared cases: `contracts/conformance/no-reply-vectors.json`, part of the
 `refusal` capability. Vendor the file where your tests look, run every case your

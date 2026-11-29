@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "How an ask ends when nothing is said. The hub marks a request handled (`ovos.utterance.handled` on the bus, `hive.query.complete` for a query) and may speak nothing, as for \"stop\": that is `no_reply`, a kind of timeout error of its own, and a long-lived session keeps its link on it. A deadline that passes without the hub saying it finished is a plain `timeout`, whatever else arrived. `events` are delivered in order after the ask is sent, for the ask's own request; then the hub is silent and the ask runs to its end. Use a short deadline.",
+  "description": "How an ask ends when nothing is said. The hub marks a request handled (`ovos.utterance.handled` on the bus, `hive.query.complete` for a query) and may speak nothing, as for \"stop\": that is `no_reply`, a kind of timeout error of its own, and a long-lived session keeps its link on it. A hub that never says it finished is never `no_reply`: with no speech and no failure event, the deadline is a plain `timeout`. `events` are delivered in order after the ask is sent, for the ask's own request; then the hub is silent and the ask runs to its end. Use a short deadline.",
   "cases": [
     {
       "name": "handled with nothing said is no reply",
