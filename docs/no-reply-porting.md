@@ -13,4 +13,12 @@ What Python does now, for the others to match:
    A hub that answered is a live hub; closing the link loses whatever the hub
    sends while the next one is built.
 
-Where the other SDKs have no session wrapper, only point 1 applies.
+3. A hub that never said it finished raises the plain timeout, with words
+   that do not claim it finished. This is the easy one to get wrong: a deadline
+   ends the collection too.
+
+Where the other SDKs have no session wrapper, only points 1 and 3 apply.
+
+Shared cases: `contracts/conformance/no-reply-vectors.json`, part of the
+`refusal` capability. Vendor the file where your tests look, run every case your
+transport can express, and name `no-reply-vectors` in the test that loads it.

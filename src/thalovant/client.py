@@ -1941,6 +1941,9 @@ class AsyncThalovantClient:
         failure_event: ThalovantEvent | None = None
         soft_failure_event: ThalovantEvent | None = None
         terminal = False
+        # Whether the hub itself said the turn is over. A deadline that passes
+        # ends the collection too, and that is a hub that never answered.
+        hub_finished = False
         empty_deadline: float | None = None
         settle_deadline: float | None = None
         channel = _HIVE if direct else _BUS
@@ -1975,7 +1978,7 @@ class AsyncThalovantClient:
 
         def handle_query_frame(message: Any) -> None:
             nonlocal failure_event, soft_failure_event, terminal
-            nonlocal empty_deadline, settle_deadline, dropped_media, media_chars
+            nonlocal empty_deadline, settle_deadline, dropped_media, media_chars, hub_finished
             # The end of the turn is the one place a hub states what the
             # conversation now is, and it keeps none of it for a named
             # session (OVOS-SESSION-2 §2.2). This is the copy that has to
@@ -2057,9 +2060,11 @@ class AsyncThalovantClient:
             raw_messages.append(message if direct else event.raw)
             events.append(event)
             if direct and event.name == "hive.query.complete":
+                hub_finished = True
                 terminal = True
                 done.set()
             elif not direct and event.name == EVENT_UTTERANCE_HANDLED:
+                hub_finished = True
                 if not fragments and empty_deadline is None:
                     empty_deadline = now + self.empty_reply_wait_seconds
                     moved.set()
@@ -2193,7 +2198,9 @@ class AsyncThalovantClient:
                 # cannot answer from a fault.
                 raise failure_error(failure_event)
             if not fragments:
-                raise ThalovantNoReplyError("Hub finished the query but did not emit a speak reply.")
+                if hub_finished:
+                    raise ThalovantNoReplyError("Hub finished the query but did not emit a speak reply.")
+                raise timeout_error()
             reply_session_id = (
                 next(
                     (value for value in (event.session_id for event in events) if value and value.strip()),

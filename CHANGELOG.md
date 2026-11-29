@@ -4,7 +4,8 @@
 
 - `ThalovantNoReplyError` (a `ThalovantTimeoutError`, so existing handlers keep working): an ask the hub finished without speaking, which is how "stop" ends. The message is unchanged.
 - `HubSession` and `AsyncHubSession` keep their link on it. Before, every such ask closed the hub connection and built another, and whatever the hub sent in between was lost.
-- Not yet in the other SDKs (`docs/no-reply-porting.md`).
+- A deadline that passes before the hub says it finished now raises a plain timeout, "Hub did not finish the query within Ns.". It used to read "finished the query but did not emit a speak reply", which was not true of a hub that never answered.
+- New shared cases: `contracts/conformance/no-reply-vectors.json` (`docs/no-reply-porting.md`).
 
 ## 0.14.0 — Unreleased
 
