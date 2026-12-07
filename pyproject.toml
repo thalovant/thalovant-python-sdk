@@ -61,7 +61,7 @@ dependencies = [
     # resolves to a version with no wheel for this machine and falls back to
     # the sdist it cannot build. Without this line the SDK, and every
     # satellite on it, cannot be installed on an Intel Mac at all.
-    "cryptography>=48.0.1,<49.0.0; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "cryptography>=48.0.1,<52.0.0; sys_platform == 'darwin' and platform_machine == 'x86_64'",
 ]
 
 [project.urls]
