@@ -1,5 +1,11 @@
 # Maintenance Report
 
+## 2026-12-09: Dependabot leaves the Intel-Mac cryptography cap alone
+
+Dependabot #120 raised the Intel-Mac line's cap from `<49` to `<52`. PyPI shows that cryptography 49.0.0, 50.0.0 and 51.0.0 publish no x86_64 or universal2 macOS wheel (48.0.1 publishes universal2), so the SDK would have fallen back to a source build that needs Rust, and could not be installed on an Intel Mac. #120 is closed; `.github/dependabot.yml` now ignores cryptography 49 and later. Nothing in the package changes, so there is no parity obligation.
+
+Transparency report: AI model Claude Opus 5.5 (Claude Code). Actions: checked the wheels on PyPI, closed #120, wrote the ignore rule. Oversight: the owner chose to close #120 and stop repeats.
+
 ## 2026-11-28: a lasting hub session id (0.14.0)
 
 A reply a hub sends later (a reminder) was lost once the client reconnected: the hub addresses a connection by `name::session_id` and the session id was new on every WebSocket or HTTPS connection. `hub_session_id` keeps the caller's id (`src/thalovant/_hive.py`, `client.py`, `transport.py`; `tests/test_hub_session_id.py`). Reproduced and checked against hivemind-core 5.3.10a1, hivemind-websocket-protocol 1.0.6a1 and hivemind-ovos-agent-plugin 0.5.3a1 on one machine with shortened timings: a reply set before a clean reconnect is lost without the option and delivered with it. Not covered: a client back within about a minute of a silently dead link is renamed by the hub until its next connection. The user agent is part of the name too, so it must stay fixed. A client-side second reconnect for that case was written and dropped after two independent reviews: it could lose replies that arrive without the option. Parity reference digest `5a17762611ba`; not ported to the other SDKs (`docs/lasting-session-id-porting.md`).

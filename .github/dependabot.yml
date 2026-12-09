@@ -10,6 +10,14 @@ updates:
     groups:
       python-routine-updates: {applies-to: version-updates, patterns: ["*"], update-types: [minor, patch]}
       python-security-updates: {applies-to: security-updates, patterns: ["*"]}
+    ignore:
+      # Intel Macs need the `<49` cap on cryptography in pyproject.toml: 49.0.0
+      # and later publish no x86_64 or universal2 macOS wheel (checked on PyPI
+      # for 49, 50 and 51 on 2026-12-09), so a higher cap makes the SDK
+      # uninstallable there (#120 proposed <52). The other platforms' line has
+      # no upper bound, so it still resolves new releases without a PR.
+      - dependency-name: "cryptography"
+        versions: [">=49"]
 
   - package-ecosystem: github-actions
     directory: /
