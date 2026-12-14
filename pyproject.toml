@@ -114,7 +114,7 @@ dev = [
     # which this SDK's language matching and the shared listing vectors do
     # not, so the sweep that compares the two failed on every fresh dev
     # install. Lift once the reference adopts it in a coordinated parity change.
-    "ovos-spec-tools[langcodes]>=1.10.5a1,<1.17",
+    "ovos-spec-tools[langcodes]>=1.10.5a1,<1.21",
 ]
 # Every word the intent listing turns a rule on -- what makes a phrase a
 # question, what a slot reads as -- lives in its own package, one file per
