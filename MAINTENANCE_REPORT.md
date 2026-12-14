@@ -7,6 +7,17 @@ Dependabot #123 raised the `dev` extra's ovos-spec-tools cap from `<1.17` to `<1
 Verification: `python -m pytest -q tests/test_language_matching.py` on `main` (ovos-spec-tools 1.16.x) passes; the same file with 1.20.0a1 fails as on CI.
 
 Transparency Report: AI model Claude Opus 5.5 (Claude Code). Actions: read the CI log, measured the divergence between `thalovant._language.closest_lang` and ovos-spec-tools 1.20.0a1, wrote the ignore rule and the AUDIT/maintenance entries. Oversight: none yet; the pull request awaits the owner's review.
+||||||| 3928d1b
+
+## 2026-12-14: CodeRabbit on PR 124: the host kept as written; README on query strings
+
+Changed: `src/thalovant/protocols.py` (`_redact_credentials` removes only `user:password@` from the network location, so IPv6 brackets, a malformed port and an empty host are handled; [thread](https://github.com/thalovant/thalovant-python-sdk/pull/124#discussion_r4915577476)), `README.md` (`as_dict()` keeps query strings; [thread](https://github.com/thalovant/thalovant-python-sdk/pull/124#discussion_r4915577401)), `CHANGELOG.md`, `AUDIT.md`.
+
+Also checked in the same sweep (CodeRabbit comments of 2026-12-07 to 2026-12-14): the five open threads on PR 122 are fixed on `main` by PR 124; [PR 121's thread](https://github.com/thalovant/thalovant-python-sdk/pull/121#discussion_r4860344491) on the cryptography `ignore` rule is not taken: a fix proposed by Dependabot would raise the cap or the floor, which `pyproject.toml` refuses on purpose (Intel Macs have no wheel past 48.0.1; the PKCS#7 advisory is not reachable from the SDK), and Dependabot alerts still report advisories.
+
+Verification: see the pull request (`pytest -q` and `ruff check src tests`).
+
+Transparency Report: AI model Claude Opus 5.5. Actions: checked each CodeRabbit comment against `main`, rewrote the helper, added the test and the notes. Oversight: none yet; PR review pending, not merged by the agent.
 
 ## 2026-12-14: CodeRabbit follow-up to PR 122: two userinfo gaps, a docstring, an FAQ answer
 

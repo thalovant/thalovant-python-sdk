@@ -959,7 +959,7 @@
       "src/thalovant/listing.py": "25c57189d7b19a3154ba829e35651e76b3f2d8cc93df5a7527d719103fa9a3df",
       "src/thalovant/models.py": "029daed0271aa321ceb8e3d5f94541c0f43152eaeaf32146f68f053248ae660c",
       "src/thalovant/native_auth.py": "b43af96f0f72b281efffac6cd848b42f6128d72f99f2b29468be0cda02d4b69b",
-      "src/thalovant/protocols.py": "44b433337d4a6bdf6888e5070fb5e0f5176186e77378aa999ebdc28c0a5ec751",
+      "src/thalovant/protocols.py": "1ac5fb94405fb1462720910223f95450caac242c05f13a2dd2a1aa51b1401b26",
       "src/thalovant/rich.py": "7b4046ead3abca687e7cd353e653ced2e60b66f6d0b8b776367e8172fe218beb",
       "src/thalovant/session.py": "62dfe1b187e1ce648fcd9899659439123de8d1ed0682f8b4f42ced3b4b2f1f54",
       "src/thalovant/subscriptions.py": "69f4f2c03a0824912c35a29b9f3ac4e72ba4ad98d88da0ef337467b10cb826a3",
