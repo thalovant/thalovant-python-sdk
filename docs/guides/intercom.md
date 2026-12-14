@@ -287,9 +287,10 @@ with `retry_after_seconds`).
 
 `IntercomProblemCode` holds each `code` as a constant. Problems are `application/problem+json`:
 read `code`, then `detail`, which is the problem's `detail` or, for these refusals, its
-`message`; the typed error says which it is. The error of an intercom call never keeps an
-`input` or `ctx` member of the body, at any depth, so it cannot repeat the text, a room or a
-group, even if the API's error handler one day echoes the request.
+`message`; the typed error says which it is. The error of an intercom call keeps no `input` or
+`ctx` member of the body, at any depth: the members a validation error repeats the request in
+(the text, a room, a group). The SDK removes members, not text, so a sentence the API wrote
+into `detail` or `message` is kept as sent.
 
 | Error | When |
 |---|---|

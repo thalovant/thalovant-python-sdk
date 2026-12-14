@@ -22,7 +22,7 @@ The API waits up to 10 seconds for the hub, so `announce` never uses a request t
 An id that is `.`, `..`, empty, or holds `/`, `?`, `#`, a backslash or a control character is refused before any request: a dot segment would change the route.
 
 **Can an intercom error show the text I announced?**
-No. The error of every intercom call (`announce`, settings, speakers, announcements, cancel) drops every `input` and `ctx` member of the API's error body, at any depth, before `problem`, `detail` and the message are made, and an API out of reach raises `ThalovantAPIUnreachableError` with no cause or context that could hold the request. The API already leaves them out of an intercom 422; this holds if its error handler ever changes (`src/thalovant/control.py` `_drop_echoes`).
+Not through `input` or `ctx`. The error of every intercom call (`announce`, settings, speakers, announcements, cancel) drops every `input` and `ctx` member of the API's error body, at any depth, before `problem`, `detail` and the message are made (`src/thalovant/control.py` `_drop_echoes`), and an API out of reach raises `ThalovantAPIUnreachableError` with no cause or context that could hold the request. The SDK removes members, not text: if the API wrote the text into `detail` or `message`, it would stay. The API leaves the text out of its intercom errors.
 
 **Why is `error.detail` set now for `urgent_scope_required` and the other intercom refusals?**
 Since 0.14.2 `detail` reads the problem's `message` when it has no `detail` sentence (at the top, then inside a `detail` object). The intercom refusals put their sentence there; before, `detail` was `None` for them.
