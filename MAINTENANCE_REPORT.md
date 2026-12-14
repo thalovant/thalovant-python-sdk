@@ -1,5 +1,13 @@
 # Maintenance Report
 
+## 2026-12-14: Dependabot leaves the ovos-spec-tools reference cap alone
+
+Dependabot #123 raised the `dev` extra's ovos-spec-tools cap from `<1.17` to `<1.21`, and every Python test job failed: `tests/test_language_matching.py::test_matching_agrees_with_ovos_spec_tools_over_a_sweep` stops at `('ar', ['und-Arab'])` (the SDK gives `und-Arab`, 1.20.0a1 gives `None`). Measured locally with 1.20.0a1: 20 of the 57x57 single-tag pairs and 11 shared vector cases differ (AUDIT.md). The cap is deliberate (the `pyproject.toml` comment and AUDIT.md): following the new reference changes the `listing` vectors in every SDK. `.github/dependabot.yml` now ignores ovos-spec-tools 1.17 and later; #123 is left open for the owner to close. Nothing in the package changes, so there is no parity obligation.
+
+Verification: `python -m pytest -q tests/test_language_matching.py` on `main` (ovos-spec-tools 1.16.x) passes; the same file with 1.20.0a1 fails as on CI.
+
+Transparency Report: AI model Claude Opus 5.5 (Claude Code). Actions: read the CI log, measured the divergence between `thalovant._language.closest_lang` and ovos-spec-tools 1.20.0a1, wrote the ignore rule and the AUDIT/maintenance entries. Oversight: none yet; the pull request awaits the owner's review.
+
 ## 2026-12-14: CodeRabbit follow-up to PR 122: two userinfo gaps, a docstring, an FAQ answer
 
 Changed: `src/thalovant/identity.py` (`ThalovantIdentity.as_dict()` redacts `default_master` without secrets), `src/thalovant/control.py` (`_without_url_userinfo` handles `//user:password@host`; the `_drop_echoes` docstring says it removes members, not text), `README.md` (what `as_dict()` redacts), `FAQ.md` (`result.get("ai_disclosure")` for `login_with_browser()`/`interactive_login()`, the attribute for `poll_device_login()`). Why: CodeRabbit's six comments on the merged PR 122; the CHANGELOG, intercom guide and FAQ privacy wording were already fixed in `2b6e679`, the rest were still open on `main`. `contracts/sdk-parity.json` reference: `control.py` and `identity.py` AST hashes, digest `98ab2609ccfd` -> `bd189d3b29e1`; consumers acknowledge it in their next parity round.

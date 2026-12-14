@@ -18,6 +18,14 @@ updates:
       # no upper bound, so it still resolves new releases without a PR.
       - dependency-name: "cryptography"
         versions: [">=49"]
+      # The `dev` extra caps ovos-spec-tools below 1.17 on purpose: it is the
+      # reference `tests/test_language_matching.py` sweeps against, and 1.17
+      # and later match languages differently from the shared `listing`
+      # vectors every SDK follows (1.20.0a1, measured 2026-12-14: 11 vector
+      # cases and 20 tag pairs differ). Lifting it is a coordinated parity
+      # change, not a version bump (#123 proposed <1.21).
+      - dependency-name: "ovos-spec-tools"
+        versions: [">=1.17"]
 
   - package-ecosystem: github-actions
     directory: /
