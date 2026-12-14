@@ -286,7 +286,10 @@ with `retry_after_seconds`).
 ## Errors
 
 `IntercomProblemCode` holds each `code` as a constant. Problems are `application/problem+json`:
-read `code`, then `problem["message"]` (or `detail`); the typed error says which it is.
+read `code`, then `detail`, which is the problem's `detail` or, for these refusals, its
+`message`; the typed error says which it is. The error of an intercom call never keeps an
+`input` or `ctx` member of the body, at any depth, so it cannot repeat the text, a room or a
+group, even if the API's error handler one day echoes the request.
 
 | Error | When |
 |---|---|

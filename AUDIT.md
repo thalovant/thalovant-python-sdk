@@ -1,26 +1,25 @@
 # Audit
 
-## 2026-11-15: `BootstrapIdentityResult.as_dict()` passes `hub` and `selected_endpoint` through
-
-`as_dict` (`src/thalovant/control.py`, `BootstrapIdentityResult.as_dict`) scrubs `client` but returns `hub` and `selected_endpoint` unchanged, so a data-plane URL written `user:pass@host` would be printed. The other SDKs strip it (Go, Node, Kotlin, .NET, Rust and Swift were aligned on 2026-11-15). Not exploitable with the hubs the API returns today.
-
 Known issues, technical debt and security findings for `thalovant` (the Python SDK and the parity reference). Each entry cites the code and the test that show it. Line numbers are at `main` 51069339 (2026-11-03).
 
 Test run behind this file: `python -m pytest -q` on Python 3.12, 1828 passed, 1 skipped (branch `feature/intercom-v1`, final-API round, 2026-11-11). `ruff`, `mypy` and `scripts/check-sdk-parity.py` also pass. (The 0.11.0 round before it: 1621 passed, 1 skipped.)
 
+## 2026-12-14: intercom error privacy, `detail` from `message`, `fields` vectors, URL userinfo, callback port (0.14.2)
+
+Test run behind this entry: `python -m pytest -q` on Python 3.12, 1895 passed, 1 skipped, 1 failed: `tests/test_ask_windows.py::test_ask_first_speech_needs_no_handled_and_later_fragments_do_not_extend_window`, an 80 ms settle window, with the machine at load 45; it and `tests/test_blocking_guard.py` passed 3 of 3 alone. `ruff`, `mypy --strict` and `scripts/check-sdk-parity.py` pass.
+
+- **Fixed: an intercom error kept the body's `input` and `ctx`** (security review L5). `_api_error(response, without_echoes=...)` and `_drop_echoes` (`src/thalovant/control.py`), applied by `AsyncThalovantControlPlane._request_with_headers` to every path `_is_intercom_path` names. Tests: `tests/test_intercom.py::test_an_intercom_error_keeps_no_input_and_no_ctx`, `::test_an_intercom_error_inside_a_detail_object_keeps_no_input_either`, `::test_every_intercom_route_drops_the_echo`, `::test_an_error_on_any_other_route_still_keeps_the_whole_body`; the first three fail with the scrub switched off.
+- **Fixed: `ThalovantAPIUnreachableError` kept the transport's exception as `__context__`.** `_AiohttpSender.send` and `_BlockingSender._send_blocking` raised `_unreachable(error) from None` inside the `except` block: `from None` hides the original from a printed traceback but keeps it on `__context__`, and a requests exception holds the request (URL, headers, body: an announcement's text) on `.request`. Both now raise after the handler. Test: `tests/test_intercom.py::test_an_unreachable_api_keeps_no_request_on_the_error` (both senders).
+- **Fixed: `detail` was `None` for the intercom refusals**, whose sentence is in `message`: `_problem_fields` (`src/thalovant/errors.py`) falls back to it. Tests: `tests/test_api_error_vectors.py` (shared vectors) and `::test_a_message_is_the_detail_only_when_there_is_no_detail_sentence`.
+- **Fixed: `BootstrapIdentityResult.as_dict()` passed `hub` and `selected_endpoint` through** with any `user:pass@` in a URL, where the six other SDKs strip it: `_without_url_userinfo` (`src/thalovant/control.py`) now strips it from every URL string in `hub`, `client` and `selected_endpoint` unless `include_secrets=True`. Test: `tests/test_control.py::test_bootstrap_result_default_as_dict_strips_url_userinfo`.
+- **Fixed: `NativeSignIn.code_from` did not compare the port** (`src/thalovant/native_auth.py`, `_port_of`), unlike the Node SDK's `sameTarget()`; the Rust SDK's `same_target` had the same gap and is fixed in the same round. Test: `tests/test_native_auth.py::test_a_callback_that_reached_another_port_is_refused`.
+- **Found while adding the shared `fields` cases:** the Rust SDK read a nested `detail.fields` when the top-level list named nothing, where this SDK keeps the top list (`_problem_field_names`). The vectors now fix this SDK's rule ("a fields list at the top wins over the one inside detail, even when it names nothing").
+
 ## Open: known limitations
-
-### Intercom: the SDK keeps the whole API body in `ThalovantAPIError.problem` (security review L5)
-
-`_api_error()` (`src/thalovant/control.py`) hands the parsed error body to `ThalovantAPIError.problem` as it is. The API strips `input` and `ctx` from `/intercom/` validation errors (`app/middleware/errors.py`), so the text does not reach it today; a regression there would put the text into the exception. Not changed: the contract's section J does not ask for it. Proposed in `SUGGESTIONS.md`.
 
 ### Intercom: the timezone and Unicode checks use this machine's databases
 
 `_timezone()` (`src/thalovant/intercom.py`) asks `zoneinfo`, so a name is valid when this machine's tz database knows it; the API asks its own (case-sensitive on Linux). Where no database exists (Windows without the `tzdata` package) only the shape is checked and the API decides (`tests/test_intercom.py::test_the_zone_shape_is_the_fallback_only_where_there_is_no_timezone_database`). `announcement_text()` uses `unicodedata`, whose version follows the Python build: a character assigned in a newer Unicode than the SDK's (or the API's) can pass here and be refused there, or the reverse. The API's answer stays authoritative; the 422 is the fallback.
-
-### Intercom: `ThalovantAPIError.detail` does not read `message`
-
-The final intercom problems carry their sentence in `message`; `_problem_fields()` (`src/thalovant/errors.py`) reads `detail` only, so `error.detail` is `None` for them (the sentence is in `problem["message"]` and in the exception message). Changing it moves the shared api-error behaviour in every SDK; proposed in `SUGGESTIONS.md`.
 
 ### Fixed in the review round 2 (PR 114)
 
@@ -41,7 +40,7 @@ The final intercom problems carry their sentence in `message`; `_problem_fields(
 
 ### Intercom: the announcement text is held in memory and in the request body
 
-`announce_body()` (`src/thalovant/intercom.py`) builds the request body, which holds the text, and `AsyncThalovantControlPlane.announce()` (`src/thalovant/control.py`) sends it. Nothing in the SDK logs or raises it, and `Announcement` never carries it (`tests/test_intercom.py::test_announce_normal_sends_the_contract_body_and_reads_deliveries`). It is not redacted from an error the API echoes it in: `ThalovantAPIError.problem` keeps the whole body, so a server that echoed the text in a refusal would put it there. The contract says the API never does. Also unverified against a live API: the announcement-list shape (`items` and `next_cursor`) is read from the contract's description, with `data` and `cursor` accepted as well.
+`announce_body()` (`src/thalovant/intercom.py`) builds the request body, which holds the text, and `AsyncThalovantControlPlane.announce()` (`src/thalovant/control.py`) sends it. Nothing in the SDK logs or raises it, and `Announcement` never carries it (`tests/test_intercom.py::test_announce_normal_sends_the_contract_body_and_reads_deliveries`). An intercom error keeps no `input` or `ctx` member of the body (0.14.2), but a server that put the text in another member, or in `detail` or `message`, would still reach `problem`; the contract says the API never does. Also unverified against a live API: the announcement-list shape (`items` and `next_cursor`) is read from the contract's description, with `data` and `cursor` accepted as well.
 
 ### A blocking handler on MQTT or a custom transport holds up that transport's receive worker
 

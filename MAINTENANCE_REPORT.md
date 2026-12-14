@@ -1,5 +1,22 @@
 # Maintenance Report
 
+## 2026-12-14: intercom error privacy, `detail` from `message`, `fields` vectors (0.14.2)
+
+Carried out the open `SUGGESTIONS.md` items that were small and clearly worth doing, privacy first:
+
+- An intercom error drops every `input` and `ctx` member of the API's body, at any depth (`_drop_echoes`, `_is_intercom_path`, `_api_error(..., without_echoes=)` in `src/thalovant/control.py`).
+- Found while testing it: `ThalovantAPIUnreachableError` was raised `from None` inside the `except` block, so the transport's exception (for requests, with the request body on `.request`) stayed on `__context__`. Both senders now raise after the handler.
+- `ThalovantAPIError.detail` falls back to `message` (`_problem_fields`, `src/thalovant/errors.py`).
+- `contracts/conformance/api-error-vectors.json`: `fields` in every expectation and eight new cases; `tests/test_api_error_vectors.py` records `fields`.
+- `ApiToken.ai_disclosure` (the API's `DeviceTokenResponse`/`NativeTokenResponse` carry it: thalovant-api `app/schemas/auth.py`, read only).
+- `BootstrapIdentityResult.as_dict()` strips URL userinfo; `NativeSignIn.code_from` compares the port.
+- Already present, so not changed: a 429's wait (`retry_after_seconds`, from the body or the `Retry-After`/`RateLimit-Reset` header) and `wait_for_operation` riding it out.
+- Parity reference `e1c20e173380` -> `98ab2609ccfd` (`contracts/sdk-parity.json`, `contracts/conformance-results.json` re-recorded by the suite); porting brief `docs/0.14.2-porting.md`. The Rust SDK ports it in the same round; the other consumers are one reference behind until they do, which the release gate refuses.
+
+Verification: `python -m pytest -q` (Python 3.12): 1895 passed, 1 skipped, 1 timing failure under a load average of 45 (`test_ask_windows.py`, 80 ms settle window), which passed 3 of 3 alone; `ruff check src tests scripts`, `mypy` (strict) and `scripts/check-sdk-parity.py` pass. Each new privacy test fails with its fix switched off (checked for the intercom scrub).
+
+Transparency Report: AI model Claude Opus 5.5 (Claude Code). Actions: wrote the code, tests, vectors, parity record and docs from `SUGGESTIONS.md`; read the API's schemas and error middleware to match the real problem shapes. Oversight: none yet; the pull request awaits the owner's review. Not published, not tagged.
+
 ## 2026-12-09: Dependabot leaves the Intel-Mac cryptography cap alone
 
 Dependabot #120 raised the Intel-Mac line's cap from `<49` to `<52`. PyPI shows that cryptography 49.0.0, 50.0.0 and 51.0.0 publish no x86_64 or universal2 macOS wheel (48.0.1 publishes universal2), so the SDK would have fallen back to a source build that needs Rust, and could not be installed on an Intel Mac. #120 is closed; `.github/dependabot.yml` now ignores cryptography 49 and later. Nothing in the package changes, so there is no parity obligation.

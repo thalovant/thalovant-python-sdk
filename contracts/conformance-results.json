@@ -2,23 +2,31 @@
   "results": {
     "api-error-vectors.json": {
       "cases": {
-        "FastAPI's own envelope: a structured detail the API did not lift still gives its code and sentence": "e37b5e6c4bdb1197e4467ca91430f143999ff673cbda5f672853af1780aad2af",
-        "FastAPI's validation list is not a sentence, and the message never repeats what was sent": "f84c10a63ddfba59a5d49aa3603091ebd6890c033edb939951ca40d2860af247",
-        "JSON that is not an object has no problem": "86676db83f0bea79658c1d351268b3d36ebb81a896b7eb1bdeb290c13ab8c0fd",
-        "a blank sentence or code is no sentence or code": "f7cd6fc54fccaabe0faa4f751b78a337cb44bb0db4521942b31748ca5760b3b5",
-        "a body that is not JSON has no problem": "4f91a04465718152ed38064ed2e0e3684a22c81d8be1e34c3f2307e85286d4eb",
-        "a code alone is the code, and there is no detail": "c232cbdb0a3645913c39cdf1687004f29fae1a83ce3dddb507b6012a92801a9d",
-        "a code that is not a string is no code": "afdeaf9a06c8d57fb241ef31bd228bfb51c4bc889a2f8ff14ad28f3f2f0d7ae8",
-        "a detail alone is the detail, and there is no code": "d57c5331165e6f7274edd9ae785e1b7ae57d1c261c64761f298cc271dd104e38",
-        "a plan limit keeps its numbers beside its sentence": "03c163b51611e4324ad96b89817d750db2ed97b1d941d0092322ee248b2c6827",
-        "a refused custom image keeps its code, its whole sentence and every list": "c8c0ee8ef09d41244e3df343825f4a2a40b60723a46806df5955ba9eff08ac73",
-        "a sentence is kept exactly as sent: its line break, its spacing and its accents": "b2a14988c63acf24d5c7d9919e4a61eaf4764b20ac8510c71235c2b7f3663371",
-        "a validation failure keeps its errors, and the message never repeats what was sent": "7ca7788739fb0a722fdbd480b4b59cdf6025108ef7cd4a373af8fcfe8e6aad09",
-        "an echoed input is never repeated, whatever its key or shape": "74d8c5b6f0a1c24432263f27e4c3190135e7994ba605a56bee0e1dfd4ba004e0",
-        "an echoed input under an ordinary key is never repeated either": "cacdbd9ae81ec555698dcd7829acd826fe18b5a5740baa03def427410416b97f",
-        "an empty body has no problem": "0228b34361be5e56ea04e11ced54ea93919129b95d8ad85a9be0ba09f6a67f88"
+        "FastAPI's own envelope: a structured detail the API did not lift still gives its code and sentence": "6798175c55825888e23f0ddaab7a5d9a387ba5d685e2c634258b24bc1f00c998",
+        "FastAPI's validation list is not a sentence, and the message never repeats what was sent": "622ab2fdee6444337722e2304234cc1e29d3c4894ea95f6854a6a2250c237be8",
+        "JSON that is not an object has no problem": "879878276c55e15511285db429a7d4f5a9f181d447224c56f8310a76d8e88cce",
+        "a blank message is no sentence": "989f9f28d6c8a85b8fb812fc11bae1dd46bd91bb0210c0529014d9ae1c768a49",
+        "a blank sentence or code is no sentence or code": "67e21aad60a7955c64fc55f75f30f148653111a0d6fbb0883dfa58041469f5c3",
+        "a body that is not JSON has no problem": "4859a273c1906f8b9ea5eccb3d420be85653bcf0b000cf96f4756d83bc158988",
+        "a code alone is the code, and there is no detail": "526f92afeb9d986ffbd3d632d3acbcd1dcb43f9e1eb4d6bac59abde1ff7cd022",
+        "a code that is not a string is no code": "9f9217daa6fcdfc284b875979b61503607006410a9f028dffd375bb1942e69c3",
+        "a detail alone is the detail, and there is no code": "88ebdc80fd7b42f6fc48ed60cab71d4a6b768a82d58451a4687b4baac5d7d065",
+        "a detail is the sentence even when a message is there as well": "06bc331a836ecb4c2a3fd9f519a10dc82c259a8c0a5ad8c52b3823681dd0d40a",
+        "a fields list at the top wins over the one inside detail, even when it names nothing": "981295491e7d092c471207a342012a353c3c69b85ceb8987fa8616ede3029aa3",
+        "a message inside FastAPI's envelope is the sentence too": "4a94dcc21ddc224ecbee777da336bbe35e554df1d0f587e5927b9b98dbdb6815",
+        "a plan limit keeps its numbers beside its sentence": "30495b89893ef3e2e1c54ff1b0dbf7b92e069bfc3aac2eb07d494081f6be1a9c",
+        "a refused chat app setting is named in fields, never by its value": "103e580f8b21d3b6427e344dffb4f78433d92ff3bf0e0465297c89faf57b59de",
+        "a refused custom image keeps its code, its whole sentence and every list": "25e7d3ffa7c99026bccabe373a6b2b2025d3a2259eddb90a0a4463a362020cf7",
+        "a sentence is kept exactly as sent: its line break, its spacing and its accents": "f269393c6a1706bfc548929e1add0772e44a9bcf1d2e12a7ed6c71430674d31e",
+        "a validation failure keeps its errors, and the message never repeats what was sent": "0a9082e488743604394d82e5b367b7bf5af77cc8523b874fc5d95f672f8fb0ad",
+        "an echoed input is never repeated, whatever its key or shape": "8a136615adb1e4f5cd99324cd9b26606390695ab70326b275c7d78c65dc1e4e3",
+        "an echoed input under an ordinary key is never repeated either": "735892388d3984723f3b3060724317c51ac6f97642596ad899ce2d2e35ccbe47",
+        "an empty body has no problem": "e7b936b990c39cecc519f8aa98a2f758c217ce2a4bbc4f2c785bf928f0c795b5",
+        "an intercom refusal's sentence is its message when there is no detail": "25426ed06368fb9e1a6e620eea2609a43da12f8ebdfa1137fd53eb3c27fba179",
+        "fields inside FastAPI's envelope are read, and an entry that is not a name is skipped": "1618c4b8f99db799c601120ce2d814b98d1c80ff62749f5ba902864821b6f847",
+        "fields that are not a list name nothing": "8557f6ed7089d863af19c842b1c5c6e14843308fc9a332c8e5534471e7a0dbc1"
       },
-      "digest": "dc1a39c1b8a5be6d6213fcf099568126127868f77f8eddb20184422ea701071a"
+      "digest": "98cb85a584eacf2227b36949f45a83f29ee3af71a37ea6f5cc79577a2eb791ad"
     },
     "binary-vectors.json": {
       "cases": {

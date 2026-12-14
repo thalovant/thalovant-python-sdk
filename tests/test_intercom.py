@@ -1093,3 +1093,112 @@ def test_the_guides_name_the_urgent_scope_and_the_new_errors():
     for needle in ("intercom:urgent", "ThalovantUrgentScopeRequiredError", "policy_synced", "can_play", "replayed",
                    "ThalovantNotASpeakerError", "ThalovantTooManyTargetsError", "not_cancellable"):
         assert needle in text, needle
+
+
+# -- what an intercom error keeps: never the words a person wrote --------------------------------
+
+SPOKEN = "Zoé Bérubé, le souper est prêt"
+
+
+def echoing_problem(text):
+    """A 422 whose every validation entry repeats the request, as a regressed error handler might."""
+    return {
+        "status": 422,
+        "code": "validation_failed",
+        "message": "Request validation failed",
+        "input": {"text": text},
+        "detail": [
+            {"type": "string_pattern_mismatch", "loc": ["body", "text"], "msg": "String should match pattern",
+             "input": text, "ctx": {"pattern": "^[^<>]*$", "value": text}},
+        ],
+        "errors": [{"loc": ["body", "text"], "msg": "bad", "input": {"text": text}, "ctx": {"echo": [text]}}],
+    }
+
+
+def everything_the_error_shows(error):
+    return "\n".join([str(error), repr(error), json.dumps(error.problem, ensure_ascii=False), str(error.detail)])
+
+
+def test_an_intercom_error_keeps_no_input_and_no_ctx(api, control):
+    api.reply("POST", f"{BASE}/announce", 422, echoing_problem(SPOKEN))
+    with pytest.raises(ThalovantAPIError) as caught:
+        control.announce(HUB, SPOKEN, {"all": True})
+    error = caught.value
+    assert SPOKEN not in everything_the_error_shows(error)
+    assert "input" not in error.problem and "ctx" not in json.dumps(error.problem)
+    assert error.problem["detail"] == [{"type": "string_pattern_mismatch", "loc": ["body", "text"],
+                                        "msg": "String should match pattern"}]
+    assert error.problem["errors"] == [{"loc": ["body", "text"], "msg": "bad"}]
+    # Everything else is still there: the status, the code and the sentence.
+    assert (error.status_code, error.code, error.detail) == (422, "validation_failed", "Request validation failed")
+
+
+def test_an_intercom_error_inside_a_detail_object_keeps_no_input_either(api, control):
+    api.reply("POST", f"{BASE}/announce", 502, {"detail": {"code": "hub_unreachable", "announcement_id": ANN,
+                                                            "input": SPOKEN, "ctx": {"text": SPOKEN}}})
+    with pytest.raises(ThalovantHubUnreachableError) as caught:
+        control.announce(HUB, SPOKEN, {"all": True})
+    assert caught.value.announcement_id == ANN
+    assert SPOKEN not in everything_the_error_shows(caught.value)
+    assert caught.value.problem == {"detail": {"code": "hub_unreachable", "announcement_id": ANN}}
+
+
+@pytest.mark.parametrize("call", ["settings", "speaker", "cancel", "list"])
+def test_every_intercom_route_drops_the_echo(api, control, call):
+    room = "Chambre de Zoé Bérubé"
+    routes = {
+        "settings": ("PUT", f"{BASE}/settings", lambda: control.set_intercom_settings(HUB, enabled=True)),
+        "speaker": ("PATCH", f"{BASE}/speakers/c-1", lambda: control.update_intercom_speaker(HUB, "c-1", room=room)),
+        "cancel": ("POST", f"{BASE}/announcements/{ANN}/cancel", lambda: control.cancel_announcement(HUB, ANN)),
+        "list": ("GET", f"{BASE}/announcements", lambda: control.list_announcements(HUB)),
+    }
+    method, path, run = routes[call]
+    api.reply(method, path, 422, echoing_problem(room))
+    with pytest.raises(ThalovantAPIError) as caught:
+        run()
+    assert caught.value.status_code == 422 and caught.value.code == "validation_failed"
+    assert room not in everything_the_error_shows(caught.value)
+
+
+def test_an_error_on_any_other_route_still_keeps_the_whole_body(api, control):
+    body = echoing_problem("synthetic-echo-outside-intercom")
+    api.reply("GET", "/v1/hubs/h-1", 422, body)
+    with pytest.raises(ThalovantAPIError) as caught:
+        control.get_hub("h-1")
+    assert caught.value.problem == body
+    assert "synthetic-echo-outside-intercom" not in str(caught.value)
+
+
+def test_an_intercom_rate_limit_still_says_how_long_to_wait(api, control):
+    api.reply("POST", f"{BASE}/announce", 429, {"code": "rate_limited", "input": SPOKEN}, {"Retry-After": "12"})
+    with pytest.raises(ThalovantRateLimitedError) as caught:
+        control.announce(HUB, SPOKEN, {"all": True})
+    assert caught.value.retry_after_seconds == 12 and SPOKEN not in everything_the_error_shows(caught.value)
+
+
+@pytest.mark.parametrize("sdk_session", [True, False])
+def test_an_unreachable_api_keeps_no_request_on_the_error(monkeypatch, sdk_session):
+    """A requests error keeps the request, body and all, on ``.request``: it must not ride along as context."""
+    import aiohttp
+    import requests
+
+    if sdk_session:
+        def request(*args, **kwargs):
+            raise aiohttp.ClientConnectionError("refused")
+        monkeypatch.setattr(aiohttp.ClientSession, "request", request)
+        plane = ThalovantControlPlane(api_url="https://api.example.invalid/", access_token="synthetic-token")
+    else:
+        def request(self, method, url, json=None, **kwargs):
+            prepared = requests.Request(method, url, json=json).prepare()
+            raise requests.ConnectionError("refused", request=prepared)
+        monkeypatch.setattr(requests.Session, "request", request)
+        plane = ThalovantControlPlane(api_url="https://api.example.invalid/", access_token="synthetic-token",
+                                      session=requests.Session())
+    try:
+        with pytest.raises(ThalovantAPIUnreachableError) as caught:
+            plane.announce(HUB, SPOKEN, {"all": True})
+    finally:
+        plane.close()
+    error = caught.value
+    assert error.__cause__ is None and error.__context__ is None and error.__suppress_context__
+    assert error.problem is None and SPOKEN not in str(error)

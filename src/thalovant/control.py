@@ -535,18 +535,52 @@ class BootstrapIdentityResult:
         is deep-scrubbed: the API's ``POST /v1/clients`` response echoes the
         request ``spec`` (``apiKey``/``password``/``cryptoKey``) and carries the
         ``initial_identify`` credential block plus ``initial_identify_token``.
+        By default every URL in ``hub``, ``client`` and ``selected_endpoint``
+        also loses its ``user:password@`` part, as the other SDKs do.
         Pass ``include_secrets=True`` to get everything unchanged, for example
         to persist an identity file; never log that output.
         """
 
+        endpoint = self.endpoint.endpoint if self.endpoint else None
+        if include_secrets:
+            return {
+                "identity": self.identity.as_dict(include_secrets=True),
+                "hub": self.hub,
+                "client": self.client,
+                "selected_protocol": self.selected_protocol,
+                "selected_endpoint": endpoint,
+                "operation": asdict(self.operation) if self.operation else None,
+            }
         return {
-            "identity": self.identity.as_dict(include_secrets=include_secrets),
-            "hub": self.hub,
-            "client": self.client if include_secrets else _scrub_client_secrets(self.client),
+            "identity": self.identity.as_dict(include_secrets=False),
+            "hub": _without_url_userinfo(self.hub),
+            "client": _without_url_userinfo(_scrub_client_secrets(self.client)),
             "selected_protocol": self.selected_protocol,
-            "selected_endpoint": self.endpoint.endpoint if self.endpoint else None,
+            "selected_endpoint": _without_url_userinfo(endpoint),
             "operation": asdict(self.operation) if self.operation else None,
         }
+
+
+def _without_url_userinfo(value: Any) -> Any:
+    """*value* with ``user:password@`` taken out of every URL string in it, at any depth.
+
+    A string that is not a URL with userinfo, or does not parse, is kept as it is.
+    """
+    if isinstance(value, str):
+        if "://" not in value or "@" not in value:
+            return value
+        try:
+            parts = urlsplit(value)
+        except ValueError:
+            return value
+        if "@" not in parts.netloc:
+            return value
+        return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
+    if isinstance(value, Mapping):
+        return {key: _without_url_userinfo(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_without_url_userinfo(item) for item in value]
+    return value
 
 
 @dataclass(frozen=True)
@@ -659,6 +693,10 @@ class ApiToken:
 
     There is no refresh token; a device-login token lives 365 days. Keep
     ``token_id`` to revoke it later with ``revoke_api_token``.
+
+    ``ai_disclosure`` is the AI disclosure an app shows the person at first
+    contact, in English, when the API sent one (``GET /v1/legal/versions``
+    has every language); ``None`` from an API that does not send it.
     """
 
     access_token: str = field(repr=False)
@@ -666,6 +704,7 @@ class ApiToken:
     scopes: tuple[str, ...]
     expires_at: datetime | None
     token_id: str | None
+    ai_disclosure: str | None = None
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> ApiToken:
@@ -683,23 +722,32 @@ class ApiToken:
                 expires_at = None
         token_id = payload.get("token_id")
         token_type = payload.get("token_type")
+        disclosure = payload.get("ai_disclosure")
         return cls(
             access_token=access_token,
             token_type=token_type if isinstance(token_type, str) and token_type else "bearer",
             scopes=scopes,
             expires_at=expires_at,
             token_id=str(token_id) if isinstance(token_id, str) and token_id else None,
+            ai_disclosure=disclosure if isinstance(disclosure, str) and disclosure.strip() else None,
         )
 
     def as_dict(self) -> dict[str, Any]:
-        """A JSON-safe form, the credential included: store it as a secret."""
-        return {
+        """A JSON-safe form, the credential included: store it as a secret.
+
+        ``ai_disclosure`` is there only when the API sent one, so the form of
+        a token from an API without it is what it always was.
+        """
+        data: dict[str, Any] = {
             "access_token": self.access_token,
             "token_type": self.token_type,
             "scopes": list(self.scopes),
             "expires_at": self.expires_at.isoformat() if self.expires_at else None,
             "token_id": self.token_id,
         }
+        if self.ai_disclosure is not None:
+            data["ai_disclosure"] = self.ai_disclosure
+        return data
 
 
 def _deep_merge(base: Mapping[str, Any], incoming: Mapping[str, Any]) -> dict[str, Any]:
@@ -3097,7 +3145,7 @@ class AsyncThalovantControlPlane:
         """:meth:`_request`, and the response's headers beside the body (for ``Idempotency-Replayed``)."""
         response = await self._send(method, path, json=json, params=params, headers=headers, auth=auth, timeout=timeout)
         if response.status_code < 200 or response.status_code >= 300:
-            raise _api_error(response)
+            raise _api_error(response, without_echoes=_is_intercom_path(path))
         response_headers = getattr(response, "headers", None)
         if not response.text.strip():
             return {}, response_headers
@@ -4613,7 +4661,7 @@ _ERROR_DETAIL_MAX_CHARS = 200
 _PROBLEM_CODE = re.compile(r"[A-Za-z0-9_.:-]{1,80}")
 
 
-def _api_error(response: Any) -> ThalovantAPIError:
+def _api_error(response: Any, *, without_echoes: bool = False) -> ThalovantAPIError:
     """The error for a response the API answered with a failure status.
 
     The body is parsed once. When it is a JSON object it rides on the error
@@ -4621,12 +4669,19 @@ def _api_error(response: Any) -> ThalovantAPIError:
     read out of it; the message stays the bounded line it always was. The
     class says what kind of refusal it is -- all of them are
     :class:`ThalovantAPIError`.
+
+    With ``without_echoes`` (every intercom route), every ``input`` and
+    ``ctx`` member is taken out of the body before anything is made of it
+    (:func:`_drop_echoes`): an intercom request carries words a person
+    wrote, and those are the members a validation error repeats them in.
     """
 
     try:
         body = response.json()
     except ValueError:
         body = None
+    if without_echoes:
+        body = _drop_echoes(body)
     problem = body if isinstance(body, dict) else None
     message = _error_message(response.status_code, body)
     kind = _error_kind(response.status_code, problem)
@@ -4670,6 +4725,33 @@ def _retry_after_header(headers: Any) -> float | None:
         if isinstance(value, str) and value.strip().isdigit():
             return float(int(value.strip()))
     return None
+
+
+#: The members of an API error body that repeat what the request sent: a
+#: validation error's ``input`` (the value as sent) and ``ctx`` (the rule it
+#: broke, which can quote the value as well).
+_ECHO_MEMBERS = frozenset({"input", "ctx"})
+
+
+def _drop_echoes(value: Any) -> Any:
+    """*value* with every ``input`` and ``ctx`` member removed, at any depth.
+
+    Applied to the error body of every intercom route before the error is
+    made, so neither ``problem`` nor the message can keep an announcement's
+    text, a room or a group a person named, even if the API's error handler
+    one day echoes the request somewhere other than a validation list.
+    """
+    if isinstance(value, Mapping):
+        return {key: _drop_echoes(item) for key, item in value.items() if key not in _ECHO_MEMBERS}
+    if isinstance(value, list):
+        return [_drop_echoes(item) for item in value]
+    return value
+
+
+def _is_intercom_path(path: str) -> bool:
+    """Whether *path* is one of a hub's intercom routes (``/v1/hubs/{id}/intercom...``)."""
+    parts = path.split("?", 1)[0].strip("/").split("/")
+    return len(parts) >= 4 and parts[0] == "v1" and parts[1] == "hubs" and parts[3] == "intercom"
 
 
 def _origin(url: str) -> tuple[str, str, int | None]:
@@ -5080,8 +5162,11 @@ class _AiohttpSender:
                 text = await response.text()
                 return _Response(response.status, text, response.headers)
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as error:
-            # Error chains may contain URL credentials or query data.
-            raise _unreachable(error) from None
+            failure = _unreachable(error)
+        # Raised here, outside the handler: error chains may contain URL
+        # credentials or query data, and ``from None`` alone would still keep
+        # the original as this error's ``__context__``.
+        raise failure from None
 
     async def close(self) -> None:
         session, self._own = self._own, None
@@ -5151,10 +5236,14 @@ class _BlockingSender:
                 return response
             return _bounded_response(response, max_bytes)
         except Exception as error:
-            if type(error).__module__.split(".", 1)[0] in {"requests", "urllib3"} or isinstance(error, OSError):
-                # Requests error chains may contain URL credentials or query data.
-                raise _unreachable(error) from None
-            raise
+            if not (type(error).__module__.split(".", 1)[0] in {"requests", "urllib3"} or isinstance(error, OSError)):
+                raise
+            failure = _unreachable(error)
+        # Raised here, outside the handler: a requests error keeps the request
+        # (its URL, its headers and its body -- an announcement's text) on
+        # ``.request``, and ``from None`` alone would still keep it as this
+        # error's ``__context__``.
+        raise failure from None
 
     async def close(self) -> None:
         return None

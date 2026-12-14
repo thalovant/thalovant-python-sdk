@@ -79,6 +79,18 @@ def test_a_redirect_answering_a_different_attempt_is_refused() -> None:
     assert begun.code_from(f"app://auth?code=abc&state={begun.state}") == "abc"
 
 
+def test_a_callback_that_reached_another_port_is_refused() -> None:
+    begun = begin_native_sign_in(client_id="app", redirect_uri="http://127.0.0.1:53682/callback")
+    assert begun.code_from(f"http://127.0.0.1:53682/callback?code=abc&state={begun.state}") == "abc"
+    assert begun.code_from(f"http://127.0.0.1:9999/callback?code=abc&state={begun.state}") is None
+    assert begun.code_from(f"http://127.0.0.1/callback?code=abc&state={begun.state}") is None
+    assert begun.code_from(f"http://127.0.0.1:port/callback?code=abc&state={begun.state}") is None
+    # A default port written out or left out is the same address.
+    secure = begin_native_sign_in(client_id="app", redirect_uri="https://app.example.invalid/callback")
+    assert secure.code_from(f"https://app.example.invalid:443/callback?code=abc&state={secure.state}") == "abc"
+    assert secure.code_from(f"https://app.example.invalid:8443/callback?code=abc&state={secure.state}") is None
+
+
 def test_no_code_or_an_error_instead_is_not_success() -> None:
     begun = begin_native_sign_in(client_id="app", redirect_uri="app://auth")
     assert begun.code_from(f"app://auth?state={begun.state}") is None

@@ -49,7 +49,7 @@ import secrets
 import socket
 import sys
 from typing import Any, Iterable, Mapping
-from urllib.parse import parse_qsl, quote, urlencode, urlsplit
+from urllib.parse import SplitResult, parse_qsl, quote, urlencode, urlsplit
 
 __all__ = [
     "DEFAULT_BROWSER_LOGIN_TIMEOUT",
@@ -441,9 +441,14 @@ class NativeSignIn:
         # back to the app that made it, and not to some other page that was
         # handed the same query string.
         wanted = urlsplit(self.redirect_uri)
-        if (parts.scheme.lower(), (parts.hostname or "").lower(), parts.path.rstrip("/")) != (
-            wanted.scheme.lower(), (wanted.hostname or "").lower(), wanted.path.rstrip("/")
-        ):
+        try:
+            # The port too: a loopback callback that reached another port was
+            # not answered by this listener, whatever its path says.
+            arrived = (parts.scheme.lower(), (parts.hostname or "").lower(), _port_of(parts), parts.path.rstrip("/"))
+            asked = (wanted.scheme.lower(), (wanted.hostname or "").lower(), _port_of(wanted), wanted.path.rstrip("/"))
+        except ValueError:
+            return None  # a port that is not a number is no address of ours
+        if arrived != asked:
             return None
         found = dict(parse_qsl(parts.query, keep_blank_values=True))
         if found.get("state") != self.state:
@@ -455,6 +460,12 @@ class NativeSignIn:
             return None
         code = found.get("code") or ""
         return code or None
+
+
+def _port_of(parts: SplitResult) -> int | None:
+    """The URL's port, the scheme's default when none is written (80, 443); ``ValueError`` for one that is not a number."""
+    port = parts.port
+    return port if port is not None else {"http": 80, "https": 443}.get(parts.scheme.lower())
 
 
 def begin_native_sign_in(

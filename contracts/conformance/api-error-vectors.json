@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "description": "What a control-plane error carries when the API answers a request with an error status. The API answers every refusal with a Problem+JSON body, and many carry structured fields beside their sentence -- a platform_image_required 403 names refused_images, allowed_images and allowed_repositories; a plan_limit 403 names resource, limit and used. Every SDK's API error exposes: status, the HTTP status; problem, the whole body parsed, exactly when it is a JSON object (null for a body that is empty, not JSON, or JSON that is not an object), so any structured field is reachable without a new SDK release; code, the body's code when it is a string with a non-whitespace character, else the code inside a detail that is itself an object (FastAPI's own envelope, which the API's Problem+JSON handler normally lifts), else null; and detail, read the same way from the detail member -- the whole sentence exactly as sent, never trimmed, collapsed or shortened. A message built for display may be shortened, but it never carries a value the body echoed back from the request: every string in message_excludes must be absent from the error's message and its string form -- whatever key the echoed value sits under and whatever its shape, since a validation error's input is the request as sent, not a field a key-name filter can recognise (an SDK or tool that prints a validation error's entries prints each input as \"[omitted]\"). Each case's response is the status, the Content-Type and the body text the API sent; expect is what the SDK's error exposes, recorded as {status, code, detail, problem}.",
-  "source": "thalovant-api app/middleware/errors.py setup_exception_handlers; app/services/release_policies.py refuse_custom_release_images; app/services/plans.py enforce_plan_limit",
+  "description": "What a control-plane error carries when the API answers a request with an error status. The API answers every refusal with a Problem+JSON body, and many carry structured fields beside their sentence -- a platform_image_required 403 names refused_images, allowed_images and allowed_repositories; a plan_limit 403 names resource, limit and used. Every SDK's API error exposes: status, the HTTP status; problem, the whole body parsed, exactly when it is a JSON object (null for a body that is empty, not JSON, or JSON that is not an object), so any structured field is reachable without a new SDK release; code, the body's code when it is a string with a non-whitespace character, else the code inside a detail that is itself an object (FastAPI's own envelope, which the API's Problem+JSON handler normally lifts), else null; detail, read the same way from the detail member, else from the message member (at the top, then inside a detail object: the intercom refusals carry their sentence there) -- the whole sentence exactly as sent, never trimmed, collapsed or shortened; and fields, the names a refusal is about (a chat app's refused settings or secrets): the string entries of the body's fields when it is a list, even an empty one, else of the fields list inside a detail object, else empty -- names, never values. A message built for display may be shortened, but it never carries a value the body echoed back from the request: every string in message_excludes must be absent from the error's message and its string form -- whatever key the echoed value sits under and whatever its shape, since a validation error's input is the request as sent, not a field a key-name filter can recognise (an SDK or tool that prints a validation error's entries prints each input as \"[omitted]\"). Each case's response is the status, the Content-Type and the body text the API sent; expect is what the SDK's error exposes, recorded as {status, code, detail, fields, problem}.",
+  "source": "thalovant-api app/middleware/errors.py setup_exception_handlers; app/services/release_policies.py refuse_custom_release_images; app/services/plans.py enforce_plan_limit; app/routes/intercom.py _require_urgent_scope; app/routes/bridges.py _input_refusal",
   "cases": [
     {
       "name": "a refused custom image keeps its code, its whole sentence and every list",
@@ -14,6 +14,7 @@
         "status": 403,
         "code": "platform_image_required",
         "detail": "Only an administrator can run an image the platform does not release: bus may be one of ghcr.io/thalovant/ovos-messagebus:2026.09.2, ghcr.io/thalovant/ovos-messagebus:2026.09.3-alpha.1, ghcr.io/thalovant/ovos-messagebus:2026.08.7; core may be any tag or digest of ghcr.io/thalovant/ovos-core.",
+        "fields": [],
         "problem": {
           "type": "about:blank",
           "title": "HTTPException",
@@ -54,6 +55,7 @@
         "status": 403,
         "code": "plan_limit",
         "detail": "Free plan allows up to 1 connection.",
+        "fields": [],
         "problem": {
           "type": "about:blank",
           "title": "HTTPException",
@@ -79,6 +81,7 @@
         "status": 404,
         "code": null,
         "detail": "Hub not found",
+        "fields": [],
         "problem": {
           "detail": "Hub not found"
         }
@@ -95,6 +98,7 @@
         "status": 409,
         "code": "skill_version_already_installed",
         "detail": "La version 1.2.0 de skill-météo est déjà installée.\nChoisissez-en une autre  — ou désinstallez-la d'abord.",
+        "fields": [],
         "problem": {
           "type": "about:blank",
           "title": "HTTPException",
@@ -116,6 +120,7 @@
         "status": 409,
         "code": "skill_version_already_installed",
         "detail": null,
+        "fields": [],
         "problem": {
           "code": "skill_version_already_installed"
         }
@@ -132,6 +137,7 @@
         "status": 422,
         "code": null,
         "detail": "Request validation failed",
+        "fields": [],
         "problem": {
           "type": "about:blank",
           "title": "RequestValidationError",
@@ -169,6 +175,7 @@
         "status": 403,
         "code": "plan_limit",
         "detail": "Free plan allows up to 1 connection.",
+        "fields": [],
         "problem": {
           "detail": {
             "detail": "Free plan allows up to 1 connection.",
@@ -192,6 +199,7 @@
         "status": 422,
         "code": null,
         "detail": null,
+        "fields": [],
         "problem": {
           "detail": [
             {
@@ -223,6 +231,7 @@
         "status": 400,
         "code": null,
         "detail": null,
+        "fields": [],
         "problem": {
           "detail": "   ",
           "code": ""
@@ -240,6 +249,7 @@
         "status": 400,
         "code": null,
         "detail": "Bad request",
+        "fields": [],
         "problem": {
           "detail": "Bad request",
           "code": 42
@@ -257,6 +267,7 @@
         "status": 502,
         "code": null,
         "detail": null,
+        "fields": [],
         "problem": null
       }
     },
@@ -271,6 +282,7 @@
         "status": 503,
         "code": null,
         "detail": null,
+        "fields": [],
         "problem": null
       }
     },
@@ -285,6 +297,7 @@
         "status": 500,
         "code": null,
         "detail": null,
+        "fields": [],
         "problem": null
       }
     },
@@ -299,6 +312,7 @@
         "status": 422,
         "code": null,
         "detail": null,
+        "fields": [],
         "problem": {
           "detail": [
             {
@@ -331,6 +345,7 @@
         "status": 422,
         "code": null,
         "detail": "Request validation failed",
+        "fields": [],
         "problem": {
           "type": "about:blank",
           "title": "RequestValidationError",
@@ -358,6 +373,190 @@
       "message_excludes": [
         "synthetic-echoed-site-do-not-log"
       ]
+    },
+    {
+      "name": "an intercom refusal's sentence is its message when there is no detail",
+      "response": {
+        "status": 403,
+        "content_type": "application/problem+json",
+        "body": "{\"type\":\"about:blank\",\"title\":\"HTTPException\",\"status\":403,\"instance\":\"urn:problem:2c9e4f1a-7b3d-4e8a-9f60-1a2b3c4d5e6f\",\"code\":\"urgent_scope_required\",\"message\":\"An urgent announcement needs the intercom:urgent scope as well as intercom:send.\"}"
+      },
+      "expect": {
+        "status": 403,
+        "code": "urgent_scope_required",
+        "detail": "An urgent announcement needs the intercom:urgent scope as well as intercom:send.",
+        "fields": [],
+        "problem": {
+          "type": "about:blank",
+          "title": "HTTPException",
+          "status": 403,
+          "instance": "urn:problem:2c9e4f1a-7b3d-4e8a-9f60-1a2b3c4d5e6f",
+          "code": "urgent_scope_required",
+          "message": "An urgent announcement needs the intercom:urgent scope as well as intercom:send."
+        }
+      }
+    },
+    {
+      "name": "a message inside FastAPI's envelope is the sentence too",
+      "response": {
+        "status": 429,
+        "content_type": "application/json",
+        "body": "{\"detail\":{\"code\":\"intercom_urgent_busy\",\"message\":\"Too many urgent announcements are running on this hub.\",\"scope\":\"hub\",\"retry_after_seconds\":30}}"
+      },
+      "expect": {
+        "status": 429,
+        "code": "intercom_urgent_busy",
+        "detail": "Too many urgent announcements are running on this hub.",
+        "fields": [],
+        "problem": {
+          "detail": {
+            "code": "intercom_urgent_busy",
+            "message": "Too many urgent announcements are running on this hub.",
+            "scope": "hub",
+            "retry_after_seconds": 30
+          }
+        }
+      }
+    },
+    {
+      "name": "a detail is the sentence even when a message is there as well",
+      "response": {
+        "status": 409,
+        "content_type": "application/problem+json",
+        "body": "{\"type\":\"about:blank\",\"title\":\"HTTPException\",\"status\":409,\"instance\":\"urn:problem:8d1f2e3c-4b5a-4c6d-8e7f-9a0b1c2d3e4f\",\"detail\":\"This announcement is no longer sending.\",\"message\":\"not used when there is a detail\",\"code\":\"not_cancellable\",\"announcement_status\":\"completed\"}"
+      },
+      "expect": {
+        "status": 409,
+        "code": "not_cancellable",
+        "detail": "This announcement is no longer sending.",
+        "fields": [],
+        "problem": {
+          "type": "about:blank",
+          "title": "HTTPException",
+          "status": 409,
+          "instance": "urn:problem:8d1f2e3c-4b5a-4c6d-8e7f-9a0b1c2d3e4f",
+          "detail": "This announcement is no longer sending.",
+          "message": "not used when there is a detail",
+          "code": "not_cancellable",
+          "announcement_status": "completed"
+        }
+      }
+    },
+    {
+      "name": "a blank message is no sentence",
+      "response": {
+        "status": 400,
+        "content_type": "application/json",
+        "body": "{\"message\":\"  \",\"code\":\"bad_request\"}"
+      },
+      "expect": {
+        "status": 400,
+        "code": "bad_request",
+        "detail": null,
+        "fields": [],
+        "problem": {
+          "message": "  ",
+          "code": "bad_request"
+        }
+      }
+    },
+    {
+      "name": "a refused chat app setting is named in fields, never by its value",
+      "response": {
+        "status": 422,
+        "content_type": "application/problem+json",
+        "body": "{\"type\":\"about:blank\",\"title\":\"HTTPException\",\"status\":422,\"instance\":\"urn:problem:5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e\",\"detail\":\"homeserver is too long or not plain text.\",\"code\":\"bridge_settings_invalid\",\"fields\":[\"homeserver\"]}"
+      },
+      "expect": {
+        "status": 422,
+        "code": "bridge_settings_invalid",
+        "detail": "homeserver is too long or not plain text.",
+        "fields": [
+          "homeserver"
+        ],
+        "problem": {
+          "type": "about:blank",
+          "title": "HTTPException",
+          "status": 422,
+          "instance": "urn:problem:5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e",
+          "detail": "homeserver is too long or not plain text.",
+          "code": "bridge_settings_invalid",
+          "fields": [
+            "homeserver"
+          ]
+        }
+      }
+    },
+    {
+      "name": "fields inside FastAPI's envelope are read, and an entry that is not a name is skipped",
+      "response": {
+        "status": 422,
+        "content_type": "application/json",
+        "body": "{\"detail\":{\"detail\":\"These secrets are missing or not plain text.\",\"code\":\"bridge_secrets_invalid\",\"fields\":[\"access_token\",42,null,\"app_password\"]}}"
+      },
+      "expect": {
+        "status": 422,
+        "code": "bridge_secrets_invalid",
+        "detail": "These secrets are missing or not plain text.",
+        "fields": [
+          "access_token",
+          "app_password"
+        ],
+        "problem": {
+          "detail": {
+            "detail": "These secrets are missing or not plain text.",
+            "code": "bridge_secrets_invalid",
+            "fields": [
+              "access_token",
+              42,
+              null,
+              "app_password"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a fields list at the top wins over the one inside detail, even when it names nothing",
+      "response": {
+        "status": 422,
+        "content_type": "application/json",
+        "body": "{\"code\":\"bridge_settings_invalid\",\"fields\":[],\"detail\":{\"fields\":[\"homeserver\"]}}"
+      },
+      "expect": {
+        "status": 422,
+        "code": "bridge_settings_invalid",
+        "detail": null,
+        "fields": [],
+        "problem": {
+          "code": "bridge_settings_invalid",
+          "fields": [],
+          "detail": {
+            "fields": [
+              "homeserver"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "fields that are not a list name nothing",
+      "response": {
+        "status": 422,
+        "content_type": "application/json",
+        "body": "{\"detail\":\"Not a public address.\",\"code\":\"bridge_url_not_public\",\"fields\":\"homeserver\"}"
+      },
+      "expect": {
+        "status": 422,
+        "code": "bridge_url_not_public",
+        "detail": "Not a public address.",
+        "fields": [],
+        "problem": {
+          "detail": "Not a public address.",
+          "code": "bridge_url_not_public",
+          "fields": "homeserver"
+        }
+      }
     }
   ]
 }

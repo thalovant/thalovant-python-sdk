@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.14.2 — Unreleased
+
+- **An intercom error keeps none of the words a person wrote.** On every intercom route, every `input` and `ctx` member of the API's error body is dropped, at any depth, before the error, its message and `problem` are made. The API already leaves them out of an intercom 422 (`app/middleware/errors.py`); this holds if its error handler ever echoes the request (security review L5). Other routes still keep the whole body in `problem`.
+- **An API out of reach no longer keeps the transport's exception.** `ThalovantAPIUnreachableError` was raised `from None` inside the handler, which hides the original from a traceback but keeps it as `__context__`; a requests error carries the request on `.request`, its body (an announcement's text) included. The error now has no cause and no context, as a browser sign-in's already had.
+- **`ThalovantAPIError.detail` reads `message`** when the body has no `detail` sentence, at the top and then inside a `detail` object. The intercom refusals (`urgent_scope_required`, `intercom_urgent_busy`, ...) carry their sentence there, so `detail` was `None` for them. A `detail` sentence still wins.
+- **`ApiToken.ai_disclosure`**: the AI disclosure the API sends with a device-login token, to show at first contact (`None` from an API without it; `as_dict()` names it only when it is set).
+- The shared `contracts/conformance/api-error-vectors.json` gains `fields` in every case's expectation and eight cases (a sentence in `message`, at the top and inside `detail`; `detail` winning over `message`; a blank `message`; `fields` at the top, inside `detail`, an empty top list that wins, and `fields` that are not a list).
+- **`BootstrapIdentityResult.as_dict()`** (without `include_secrets`) strips `user:password@` from every URL in `hub`, `client` and `selected_endpoint`, as the other six SDKs already did.
+- **`NativeSignIn.code_from`** compares the callback's port with the redirect URI's (a default port written out or left out is the same), as the Node SDK does: a callback that reached another port is not an answer to this attempt.
+- The parity reference moves to `98ab2609ccfd` (`src/thalovant/control.py`, `errors.py`, `native_auth.py` and the api-error vectors): every SDK records `fields` and reads `message`; the intercom scrub, the port check and the URL stripping are behaviour each port should match (`docs/0.14.2-porting.md`).
+
 ## 0.14.1 — Unreleased
 
 - `ThalovantNoReplyError` (a `ThalovantTimeoutError`, so existing handlers keep working): an ask the hub finished without speaking, which is how "stop" ends. The message is unchanged.

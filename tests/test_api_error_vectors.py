@@ -75,6 +75,7 @@ def test_an_api_error_carries_what_its_vector_names(case):
         "status": error.status_code,
         "code": error.code,
         "detail": error.detail,
+        "fields": list(error.fields),
         "problem": error.problem,
     }
     # Recorded before the assert: the record is what this SDK produced, not a
@@ -111,7 +112,17 @@ def test_an_error_raised_the_old_way_still_reads_the_old_way():
 
     error = ThalovantAPIError("conflict", status_code=412)
     assert error.status_code == 412
-    assert (error.code, error.detail, error.problem) == (None, None, None)
+    assert (error.code, error.detail, error.problem, error.fields) == (None, None, None, ())
+
+
+def test_a_message_is_the_detail_only_when_there_is_no_detail_sentence():
+    said = "An urgent announcement needs the intercom:urgent scope as well as intercom:send."
+    assert ThalovantAPIError(problem={"code": "urgent_scope_required", "message": said}).detail == said
+    assert ThalovantAPIError(problem={"detail": {"message": said}}).detail == said
+    assert ThalovantAPIError(problem={"detail": "Sentence.", "message": said}).detail == "Sentence."
+    assert ThalovantAPIError(problem={"detail": {"detail": "Inner.", "message": said}}).detail == "Inner."
+    assert ThalovantAPIError(problem={"message": " "}).detail is None
+    assert ThalovantAPIError(problem={"message": 42}).detail is None
 
 
 def test_a_problem_alone_gives_its_code_and_detail_and_an_explicit_one_wins():
@@ -136,3 +147,11 @@ def test_the_vectors_cover_every_shape_the_rules_name():
     assert any(len(e["detail"] or "") > 256 for e in expects), "no detail longer than any SDK's message limit"
     assert any("\n" in (e["detail"] or "") for e in expects)
     assert any(case.get("message_excludes") for case in VECTORS["cases"])
+    # A sentence read from message, at the top and inside a detail object.
+    assert any(e["detail"] and "message" in (e["problem"] or {}) and "detail" not in e["problem"] for e in expects)
+    assert any(isinstance(e["problem"], dict) and isinstance(e["problem"].get("detail"), dict)
+               and "message" in e["problem"]["detail"] and e["detail"] for e in expects)
+    # Fields at the top, inside detail, and a top list that wins while naming nothing.
+    assert any(e["fields"] and "fields" in (e["problem"] or {}) for e in expects)
+    assert any(e["fields"] and isinstance((e["problem"] or {}).get("detail"), dict) for e in expects)
+    assert any(not e["fields"] and (e["problem"] or {}).get("fields") == [] for e in expects)

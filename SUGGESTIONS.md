@@ -1,28 +1,11 @@
 # Suggestions: thalovant (Python SDK)
 
-## Scrub `input` and `ctx` from `ThalovantAPIError.problem` on intercom calls
-
-- **Problem:** `.problem` keeps the whole API body; a regression in the API's error middleware would put the announcement text there (review L5).
-- **Proposal:** in `announce`, drop `input` and `ctx` from `.problem` before raising.
-- **Impact:** low; defence in depth for a text that is spoken aloud in a home.
-
-## `ThalovantAPIError.detail` does not read `message`
-
-- **Problem:** the final intercom problems carry their sentence in `message` (`urgent_scope_required`, `intercom_urgent_busy`, ...), while `detail` is read only from the body's `detail` member, so `error.detail` is `None` for them and the sentence is only in the bounded exception message and in `problem["message"]`.
-- **Proposal:** fall back to `message` when `detail` is absent, in every SDK at once, with a case in `api-error-vectors.json` (it changes the shared vectors, so it is a coordinated round).
-- **Impact:** low effort; touches every consumer's error type.
-
 ## Shared intercom vectors
 
 - **Problem:** the `intercom` capability has no conformance vectors; each SDK proves it with its own loopback tests, so the text rule (NFC, 1-280, `<` `>`, control/bidi/format characters, lone surrogates), the do-not-disturb rule (valid IANA zone, `start != end`) and the problem-code to error-kind mapping can drift between five implementations that each use a different Unicode and timezone database.
 - **Proposal:** a `intercom-vectors.json` of text, target, DND and repeat validation cases and the error-kind mapping, claimed by the capability.
 - **Impact:** low effort; adds one file to every consumer's obligations.
-
-## Carry `ai_disclosure` on `ApiToken`
-
-- **Problem:** `NativeTokenResponse` and `DeviceTokenResponse` both carry `ai_disclosure`, the AI disclosure an app shows at first contact. `ApiToken.from_dict` (`src/thalovant/control.py`) keeps five members and drops it. `browser_login()` and `login_with_browser()` return the raw answer, where it survives. `poll_device_login()` returns an `ApiToken`, where it does not. The 0.11.0 browser-login round left `ApiToken` alone so that device login stayed unchanged.
-- **Proposal:** add `ai_disclosure: str | None = None` to `ApiToken` (omitted from `as_dict()` when `None`) and a case to the device-login and browser-login vectors, in a coordinated round.
-- **Impact:** low. It touches the reference digest and every consumer's token type.
+- **Plan:** cases as `{call, args, expect: sent body | refusal}` for `announce_body`, `speaker_update_body` and the DND rule, plus `{status, body, expect: error kind}` for the mapping and one case that an intercom error carries no `input` or `ctx` (0.14.2); then one loader test per SDK. Timezone names: fix only names every database agrees on (`Europe/Paris` valid, `Mars/Phobos` refused), so the Rust SDK can keep its shape check.
 
 ## A `thalovant login` command with a credential store
 
@@ -36,12 +19,6 @@
 - **Proposal:** a `ThalovantBrowserLoginUnavailable(ThalovantAPIError)` subclass, raised for the 404 and for an unusable configuration.
 - **Impact:** low. The contract deliberately added no error types this round.
 
-
-## Compare the port when a native sign-in callback is matched to its redirect URI
-
-- **Problem:** `NativeSignIn.code_from` (`src/thalovant/native_auth.py`) compares the callback's scheme, host and path with `redirect_uri`, but not its port. The Node SDK's `sameTarget()` (`src/native-auth.ts`) compares `host`, which includes the port. A loopback callback that reached `http://127.0.0.1:9999/callback` is read for a sign-in that asked for `http://127.0.0.1:53682/callback`. Callback parsing only checks where the answer arrived and that it carries this attempt's state. It does not prove where the code came from. Anyone who has the state can build a matching URL with the right port as easily as with a wrong one, so the port check guards against a misrouted callback, not a forged one. A code issued to another attempt fails at the token exchange instead, because `complete_native_sign_in` sends this attempt's PKCE verifier. The gap is between two SDKs that should behave the same, and between the code and CodeRabbit's "scheme, authority and path" on #78.
-- **Proposal:** compare `parts.port` as well, and add the shared case to a native sign-in vector file, in the next coordinated reference change. It changes `src/`, so it moves the reference digest and cuts a release.
-- **Impact:** low. A tighter match on a path that is already state-bound, and one less parity difference.
 
 ## Give `GET /v1/bridges` a cursor
 
@@ -60,9 +37,3 @@
 - **Problem:** the `chat-apps` capability has no conformance vectors, so each port's parsing (unknown values, required members, `fields`) is checked only by its own tests.
 - **Proposal:** add `contracts/conformance/chat-apps-vectors.json` (payload in, model or refusal out) and have each consumer run it.
 - **Impact:** medium: makes drift between the five implementations visible in CI.
-
-## Strip URL userinfo in `BootstrapIdentityResult.as_dict`
-
-- **Problem:** `hub` and `selected_endpoint` pass through unredacted while the six other SDKs strip `user:pass@`.
-- **Proposal:** strip userinfo from URL strings in `hub` and `selected_endpoint` when `include_secrets` is false, and acknowledge the new reference digest in every consumer in one train.
-- **Impact:** low severity, small change, forces a coordinated parity round.

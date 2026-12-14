@@ -21,6 +21,18 @@ The API waits up to 10 seconds for the hub, so `announce` never uses a request t
 **Why is `get_announcement(hub, "..")` a `ValueError`?**
 An id that is `.`, `..`, empty, or holds `/`, `?`, `#`, a backslash or a control character is refused before any request: a dot segment would change the route.
 
+**Can an intercom error show the text I announced?**
+No. The error of every intercom call (`announce`, settings, speakers, announcements, cancel) drops every `input` and `ctx` member of the API's error body, at any depth, before `problem`, `detail` and the message are made, and an API out of reach raises `ThalovantAPIUnreachableError` with no cause or context that could hold the request. The API already leaves them out of an intercom 422; this holds if its error handler ever changes (`src/thalovant/control.py` `_drop_echoes`).
+
+**Why is `error.detail` set now for `urgent_scope_required` and the other intercom refusals?**
+Since 0.14.2 `detail` reads the problem's `message` when it has no `detail` sentence (at the top, then inside a `detail` object). The intercom refusals put their sentence there; before, `detail` was `None` for them.
+
+**How long should I wait after a 429?**
+`error.retry_after_seconds`: the body's `retry_after_seconds`, else the `Retry-After` header, else `RateLimit-Reset`. `None` when the API named no wait. `wait_for_operation` rides out a 429 for that long (never past its `timeout`); a 429 on a poll of `announce(wait=True)` is raised, as any failed poll is.
+
+**Where is the AI disclosure after a device login?**
+`ApiToken.ai_disclosure` (since 0.14.2), the English text the API sends with a token, shown to the person at first contact; `None` from an API that does not send it. `GET /v1/legal/versions` has every language.
+
 **Why does an urgent `announce` raise `ThalovantUrgentScopeRequiredError`?**
 `priority="urgent"` (and so every `repeat`) needs the scope `intercom:urgent` in addition to `intercom:send`. Nothing implies it. Nothing was spent: no rate token, no hub call. Sign in again with the scope (a paid plan), or send a normal announcement.
 
