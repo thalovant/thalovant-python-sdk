@@ -564,10 +564,12 @@ class BootstrapIdentityResult:
 def _without_url_userinfo(value: Any) -> Any:
     """*value* with ``user:password@`` taken out of every URL string in it, at any depth.
 
-    A string that is not a URL with userinfo, or does not parse, is kept as it is.
+    A URL is a string with a scheme (``https://user:pw@host``) or a
+    scheme-less network-path reference (``//user:pw@host``). A string that is
+    not a URL with userinfo, or does not parse, is kept as it is.
     """
     if isinstance(value, str):
-        if "://" not in value or "@" not in value:
+        if "@" not in value or ("://" not in value and not value.startswith("//")):
             return value
         try:
             parts = urlsplit(value)
@@ -4737,9 +4739,11 @@ def _drop_echoes(value: Any) -> Any:
     """*value* with every ``input`` and ``ctx`` member removed, at any depth.
 
     Applied to the error body of every intercom route before the error is
-    made, so neither ``problem`` nor the message can keep an announcement's
-    text, a room or a group a person named, even if the API's error handler
-    one day echoes the request somewhere other than a validation list.
+    made, so neither ``problem`` nor the message keeps the members a
+    validation error repeats the request in (an announcement's text, a room
+    or a group a person named). It removes members, not text: a sentence the
+    API wrote into ``detail``, ``message`` or any other member is kept as
+    sent, so keeping a person's words out of those relies on the API.
     """
     if isinstance(value, Mapping):
         return {key: _drop_echoes(item) for key, item in value.items() if key not in _ECHO_MEMBERS}

@@ -31,7 +31,7 @@ Since 0.14.2 `detail` reads the problem's `message` when it has no `detail` sent
 `error.retry_after_seconds`: the body's `retry_after_seconds`, else the `Retry-After` header, else `RateLimit-Reset`. `None` when the API named no wait. `wait_for_operation` rides out a 429 for that long (never past its `timeout`); a 429 on a poll of `announce(wait=True)` is raised, as any failed poll is.
 
 **Where is the AI disclosure after a device login?**
-`ApiToken.ai_disclosure` (since 0.14.2), the English text the API sends with a token, shown to the person at first contact; `None` from an API that does not send it. `GET /v1/legal/versions` has every language.
+`poll_device_login()` returns an `ApiToken`: read `token.ai_disclosure` (since 0.14.2), the English text the API sends with a token, shown to the person at first contact; `None` from an API that does not send it. `login_with_browser()` and `interactive_login()` return the token answer as a dictionary: read `result.get("ai_disclosure")`, absent from an API that does not send it. `GET /v1/legal/versions` has every language.
 
 **Why does an urgent `announce` raise `ThalovantUrgentScopeRequiredError`?**
 `priority="urgent"` (and so every `repeat`) needs the scope `intercom:urgent` in addition to `intercom:send`. Nothing implies it. Nothing was spent: no rate token, no hub call. Sign in again with the scope (a paid plan), or send a normal announcement.

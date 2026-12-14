@@ -547,6 +547,29 @@ def test_bootstrap_result_default_as_dict_strips_url_userinfo():
     assert full["selected_endpoint"] == leaked and full["hub"] is shaped.hub
 
 
+def test_bootstrap_default_as_dict_strips_scheme_less_and_default_master_userinfo():
+    from dataclasses import replace
+
+    from thalovant.control import BootstrapIdentityResult
+
+    _, result, _ = _bootstrap_mqtt_result()
+    master = "https://zoe.berube:synthetic-pass@hub.example.invalid"
+    shaped = BootstrapIdentityResult(
+        identity=replace(result.identity, default_master=master),
+        hub={"id": "hub-1"},
+        client={"id": "c-1", "spec": {"ref": "//zoe.berube:synthetic-pass@example.invalid/x"}},
+        endpoint=None,
+    )
+
+    shown = shaped.as_dict()
+
+    assert "synthetic-pass" not in json.dumps(shown) and "zoe.berube" not in json.dumps(shown)
+    assert shown["client"]["spec"]["ref"] == "//example.invalid/x"
+    assert shown["identity"]["default_master"] == "https://hub.example.invalid"
+    full = shaped.as_dict(include_secrets=True)
+    assert full["identity"]["default_master"] == master
+
+
 def test_bootstrap_redaction_does_not_touch_the_wire_request():
     session, result, secrets = _bootstrap_mqtt_result()
 

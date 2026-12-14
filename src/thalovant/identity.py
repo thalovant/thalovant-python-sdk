@@ -299,9 +299,15 @@ class ThalovantIdentity:
     def as_dict(self, *, include_secrets: bool = False) -> dict[str, Any]:
         """Return a serializable identity summary."""
 
+        # The hub URL may embed ``user:pass@`` userinfo, as an endpoint may;
+        # strip it from the default (non-secret) output so it stays safe to log.
         data: dict[str, Any] = {
             "site_id": self.site_id,
-            "default_master": self.default_master,
+            "default_master": (
+                self.default_master
+                if include_secrets
+                else _redact_credentials(self.default_master)
+            ),
             "default_port": self.default_port,
             "default_path": self.default_path,
         }
