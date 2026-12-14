@@ -1,5 +1,15 @@
 # Maintenance Report
 
+## 2026-12-14: CodeRabbit on PR 124: the host kept as written; README on query strings
+
+Changed: `src/thalovant/protocols.py` (`_redact_credentials` removes only `user:password@` from the network location, so IPv6 brackets, a malformed port and an empty host are handled; [thread](https://github.com/thalovant/thalovant-python-sdk/pull/124#discussion_r4915577476)), `README.md` (`as_dict()` keeps query strings; [thread](https://github.com/thalovant/thalovant-python-sdk/pull/124#discussion_r4915577401)), `CHANGELOG.md`, `AUDIT.md`.
+
+Also checked in the same sweep (CodeRabbit comments of 2026-12-07 to 2026-12-14): the five open threads on PR 122 are fixed on `main` by PR 124; [PR 121's thread](https://github.com/thalovant/thalovant-python-sdk/pull/121#discussion_r4860344491) on the cryptography `ignore` rule is not taken: a fix proposed by Dependabot would raise the cap or the floor, which `pyproject.toml` refuses on purpose (Intel Macs have no wheel past 48.0.1; the PKCS#7 advisory is not reachable from the SDK), and Dependabot alerts still report advisories.
+
+Verification: see the pull request (`pytest -q` and `ruff check src tests`).
+
+Transparency Report: AI model Claude Opus 5.5. Actions: checked each CodeRabbit comment against `main`, rewrote the helper, added the test and the notes. Oversight: none yet; PR review pending, not merged by the agent.
+
 ## 2026-12-14: CodeRabbit follow-up to PR 122: two userinfo gaps, a docstring, an FAQ answer
 
 Changed: `src/thalovant/identity.py` (`ThalovantIdentity.as_dict()` redacts `default_master` without secrets), `src/thalovant/control.py` (`_without_url_userinfo` handles `//user:password@host`; the `_drop_echoes` docstring says it removes members, not text), `README.md` (what `as_dict()` redacts), `FAQ.md` (`result.get("ai_disclosure")` for `login_with_browser()`/`interactive_login()`, the attribute for `poll_device_login()`). Why: CodeRabbit's six comments on the merged PR 122; the CHANGELOG, intercom guide and FAQ privacy wording were already fixed in `2b6e679`, the rest were still open on `main`. `contracts/sdk-parity.json` reference: `control.py` and `identity.py` AST hashes, digest `98ab2609ccfd` -> `bd189d3b29e1`; consumers acknowledge it in their next parity round.

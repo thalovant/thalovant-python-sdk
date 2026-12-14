@@ -570,6 +570,30 @@ def test_bootstrap_default_as_dict_strips_scheme_less_and_default_master_userinf
     assert full["identity"]["default_master"] == master
 
 
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        ("https://zoe.berube:synthetic-pass@[::1]:8443/hive", "https://[::1]:8443/hive"),
+        ("https://zoe.berube:synthetic-pass@example.invalid:bad", "https://example.invalid:bad"),
+        ("https://zoe.berube:synthetic-pass@hub:99999", "https://hub:99999"),
+        ("https://zoe.berube:synthetic-pass@:8443", "https://:8443"),
+        ("https://zoe.berube:synthetic-pass@[::1/hive", "https://[::1/hive"),
+        ("https://hub.example.invalid/x?y=1#z", "https://hub.example.invalid/x?y=1#z"),
+    ],
+)
+def test_redacted_default_master_keeps_the_host_as_written(written, shown):
+    """CodeRabbit on PR 124: IPv6 brackets were lost, a bad port raised, an empty host kept the password."""
+    from dataclasses import replace
+
+    _, result, _ = _bootstrap_mqtt_result()
+    identity = replace(result.identity, default_master=written)
+
+    summary = identity.as_dict(include_secrets=False)
+
+    assert summary["default_master"] == shown
+    assert "synthetic-pass" not in json.dumps(summary)
+
+
 def test_bootstrap_redaction_does_not_touch_the_wire_request():
     session, result, secrets = _bootstrap_mqtt_result()
 
