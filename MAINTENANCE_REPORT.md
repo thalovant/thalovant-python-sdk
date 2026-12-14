@@ -1,5 +1,13 @@
 # Maintenance Report
 
+## 2026-12-14: CodeRabbit follow-up to PR 122: two userinfo gaps, a docstring, an FAQ answer
+
+Changed: `src/thalovant/identity.py` (`ThalovantIdentity.as_dict()` redacts `default_master` without secrets), `src/thalovant/control.py` (`_without_url_userinfo` handles `//user:password@host`; the `_drop_echoes` docstring says it removes members, not text), `README.md` (what `as_dict()` redacts), `FAQ.md` (`result.get("ai_disclosure")` for `login_with_browser()`/`interactive_login()`, the attribute for `poll_device_login()`). Why: CodeRabbit's six comments on the merged PR 122; the CHANGELOG, intercom guide and FAQ privacy wording were already fixed in `2b6e679`, the rest were still open on `main`. `contracts/sdk-parity.json` reference: `control.py` and `identity.py` AST hashes, digest `98ab2609ccfd` -> `bd189d3b29e1`; consumers acknowledge it in their next parity round.
+
+Verification: `python -m pytest -q` (Python 3.12): 1897 passed, 1 skipped; `ruff check src tests` clean. New test: `tests/test_control.py::test_bootstrap_default_as_dict_strips_scheme_less_and_default_master_userinfo`.
+
+Transparency Report: AI model Claude Opus 5.5. Actions: checked each CodeRabbit comment against `main`, fixed the code and docs still affected, added the test, refreshed the reference snapshot. Oversight: none yet; PR review pending, not merged.
+
 ## 2026-12-14: intercom error privacy, `detail` from `message`, `fields` vectors (0.14.2)
 
 Carried out the open `SUGGESTIONS.md` items that were small and clearly worth doing, privacy first:

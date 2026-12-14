@@ -4,6 +4,14 @@ Known issues, technical debt and security findings for `thalovant` (the Python S
 
 Test run behind this file: `python -m pytest -q` on Python 3.12, 1828 passed, 1 skipped (branch `feature/intercom-v1`, final-API round, 2026-11-11). `ruff`, `mypy` and `scripts/check-sdk-parity.py` also pass. (The 0.11.0 round before it: 1621 passed, 1 skipped.)
 
+## 2026-12-14: fixed (CodeRabbit, PR 122 follow-up): userinfo left in `as_dict()`; overstated docstring; FAQ disclosure
+
+- `ThalovantIdentity.as_dict()` (`src/thalovant/identity.py`) kept `default_master` whole without secrets, so a hub URL with `user:password@` reached `BootstrapIdentityResult.as_dict()`, which the README calls safe to log. It now goes through `_redact_credentials`, as the MQTT endpoint does.
+- `_without_url_userinfo` (`src/thalovant/control.py`) skipped strings without `://`, so `//user:password@host/x` in `client` kept its credentials. It now handles network-path references.
+- The `_drop_echoes` docstring said the error could not keep the text even if the API echoed it elsewhere; it removes members, not text, and now says so (as the CHANGELOG, FAQ and intercom guide already did).
+- `FAQ.md` said to read `ApiToken.ai_disclosure` after any sign-in; `login_with_browser()` and `interactive_login()` return a dictionary (`result.get("ai_disclosure")`).
+- Test: `tests/test_control.py::test_bootstrap_default_as_dict_strips_scheme_less_and_default_master_userinfo`.
+
 ## 2026-12-14: intercom error privacy, `detail` from `message`, `fields` vectors, URL userinfo, callback port (0.14.2)
 
 Test run behind this entry: `python -m pytest -q` on Python 3.12, 1895 passed, 1 skipped, 1 failed: `tests/test_ask_windows.py::test_ask_first_speech_needs_no_handled_and_later_fragments_do_not_extend_window`, an 80 ms settle window, with the machine at load 45; it and `tests/test_blocking_guard.py` passed 3 of 3 alone. `ruff`, `mypy --strict` and `scripts/check-sdk-parity.py` pass.
