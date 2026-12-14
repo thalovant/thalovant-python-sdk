@@ -4,6 +4,12 @@ Known issues, technical debt and security findings for `thalovant` (the Python S
 
 Test run behind this file: `python -m pytest -q` on Python 3.12, 1828 passed, 1 skipped (branch `feature/intercom-v1`, final-API round, 2026-11-11). `ruff`, `mypy` and `scripts/check-sdk-parity.py` also pass. (The 0.11.0 round before it: 1621 passed, 1 skipped.)
 
+## 2026-12-14: fixed (CodeRabbit, PR 124): `_redact_credentials` rebuilt the host; README "safe to log"
+
+- `_redact_credentials` (`src/thalovant/protocols.py`) rebuilt the authority from `hostname` and `port`: `https://user:pw@[::1]:8443/hive` lost its brackets, a port that is no number (`:bad`, `:99999`) raised `ValueError` from `as_dict()` (and so from `doctor()`), and `https://user:pw@:8443` has no hostname, so the password stayed. It now cuts only the userinfo out of the network location; a value `urlsplit` refuses loses everything between `//` and the `@`. The MQTT endpoint and `ThalovantIdentity.default_master` both go through it.
+- `README.md` called `as_dict()` safe to log; it keeps query strings and fragments as written, so a credential in a query stays. The README now says so.
+- Test: `tests/test_control.py::test_redacted_default_master_keeps_the_host_as_written` (six cases).
+
 ## 2026-12-14: fixed (CodeRabbit, PR 122 follow-up): userinfo left in `as_dict()`; overstated docstring; FAQ disclosure
 
 - `ThalovantIdentity.as_dict()` (`src/thalovant/identity.py`) kept `default_master` whole without secrets, so a hub URL with `user:password@` reached `BootstrapIdentityResult.as_dict()`, which the README calls safe to log. It now goes through `_redact_credentials`, as the MQTT endpoint does.

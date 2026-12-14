@@ -75,8 +75,11 @@ with ThalovantClient(result.identity, protocol="wss") as client:
 Keep `result` secret: `result.identity` and the raw `result.client` API resource
 carry the client credentials. `result.as_dict()` redacts every secret (and the
 `user:password@` of every URL in `hub`, `client`, `selected_endpoint`, and the identity's
-`default_master` and endpoints, scheme-less `//user:password@host` references included) and is safe to log; `result.as_dict(include_secrets=True)` returns the real
-credentials, so use it only to save the identity and never log it.
+`default_master` and endpoints, scheme-less `//user:password@host` references included).
+Query strings and fragments are kept as written: a URL that carries a credential in its
+query (`?token=...`) keeps it, so check such URLs before you log the output.
+`result.as_dict(include_secrets=True)` returns the real credentials, so use it only to save
+the identity and never log it.
 
 ## Sign in
 

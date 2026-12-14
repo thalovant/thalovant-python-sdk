@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Iterable, Literal, Mapping
 from urllib.parse import urlsplit, urlunsplit
@@ -335,13 +336,24 @@ def _coerce_scheme(value: str, replacements: Mapping[str, str]) -> str:
     return value
 
 
+_USERINFO = re.compile(r"^((?:[A-Za-z][A-Za-z0-9+.-]*:)?//)[^/?#]*@")
+
+
 def _redact_credentials(value: str | None) -> str:
+    """*value* without the ``user:password@`` of its authority.
+
+    Only the userinfo is cut out of the network location, so the host is kept as
+    written: an IPv6 address keeps its brackets, a port that is no number and an
+    empty host do not raise, and ``user:pw@:8443`` loses ``user:pw@`` too. A value
+    that does not parse as a URL loses everything between ``//`` and the last ``@``
+    of its authority. The query and the fragment are kept as written.
+    """
     if not value:
         return ""
-    parsed = urlsplit(value)
-    if not parsed.username and not parsed.password:
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return _USERINFO.sub(r"\1", value)
+    if "@" not in parsed.netloc:
         return value
-    host = parsed.hostname or parsed.netloc
-    if parsed.port is not None and parsed.hostname:
-        host = f"{host}:{parsed.port}"
-    return urlunsplit((parsed.scheme, host, parsed.path, parsed.query, parsed.fragment))
+    return urlunsplit(parsed._replace(netloc=parsed.netloc.rpartition("@")[2]))
