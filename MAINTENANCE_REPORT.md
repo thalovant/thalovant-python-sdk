@@ -7,7 +7,6 @@ Dependabot #123 raised the `dev` extra's ovos-spec-tools cap from `<1.17` to `<1
 Verification: `python -m pytest -q tests/test_language_matching.py` on `main` (ovos-spec-tools 1.16.x) passes; the same file with 1.20.0a1 fails as on CI.
 
 Transparency Report: AI model Claude Opus 5.5 (Claude Code). Actions: read the CI log, measured the divergence between `thalovant._language.closest_lang` and ovos-spec-tools 1.20.0a1, wrote the ignore rule and the AUDIT/maintenance entries. Oversight: none yet; the pull request awaits the owner's review.
-||||||| 3928d1b
 
 ## 2026-12-14: CodeRabbit on PR 124: the host kept as written; README on query strings
 
