@@ -3,15 +3,17 @@
 | Fact | Value |
 | :--- | :--- |
 | Package | `thalovant` on PyPI |
-| Version | 0.14.0 (`pyproject.toml`, `src/thalovant/_version.py`) |
+| Version | 0.14.2 (`pyproject.toml`, `src/thalovant/_version.py`) |
 | Python | 3.10+ |
 | Role | Reference implementation for the SDK parity contract (`contracts/sdk-parity.json`) |
 | Entry points | console script `thalovant` (`thalovant.cli:main`); import `thalovant` |
 | Data plane | `ThalovantClient`, `AsyncThalovantClient`, `ThalovantAgent`, `AsyncHubSession` |
 | Control plane | `ThalovantControlPlane`, `AsyncThalovantControlPlane` (`src/thalovant/control.py`) |
-| Errors | `ThalovantAPIError` (`status_code`, `code`, `detail`, `problem`, `fields`), `ThalovantPlanError`, `ThalovantAuthError` (`src/thalovant/errors.py`) |
+| Errors | `ThalovantAPIError` (`status_code`, `code`, `detail` (else `message`), `problem`, `fields`, `retry_after_seconds`), `ThalovantPlanError`, `ThalovantAuthError` (`src/thalovant/errors.py`) |
+| Intercom errors | no `input` or `ctx` member at any depth of `problem` (`_drop_echoes`, `src/thalovant/control.py`) |
+| Token | `ApiToken` (`access_token`, `token_type`, `scopes`, `expires_at`, `token_id`, `ai_disclosure`) |
 | Release | merge to `main` with a new version -> `auto-release.yml` tags and dispatches `publish.yml` (PyPI trusted publishing) |
-| Parity reference digest | `5a17762611ba15c973d9561fafae4136ee77dbde90be8997a190074164965975` (0.14.0; `45c675d31752...` on 0.13.x) |
+| Parity reference digest | `98ab2609ccfd515ceff2fd0aa4e6010594a0087238260a858bd1e87273f811f5` (0.14.2; `e1c20e173380...` on 0.14.1, `5a17762611ba...` on 0.14.0) |
 
 ## Sign-in (0.11.0)
 

@@ -73,8 +73,8 @@ with ThalovantClient(result.identity, protocol="wss") as client:
 ```
 
 Keep `result` secret: `result.identity` and the raw `result.client` API resource
-carry the client credentials. `result.as_dict()` redacts every secret and is
-safe to log; `result.as_dict(include_secrets=True)` returns the real
+carry the client credentials. `result.as_dict()` redacts every secret (and the
+`user:password@` of every URL in `hub`, `client` and `selected_endpoint`) and is safe to log; `result.as_dict(include_secrets=True)` returns the real
 credentials, so use it only to save the identity and never log it.
 
 ## Sign in

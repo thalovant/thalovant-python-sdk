@@ -201,7 +201,9 @@ class ThalovantAPIError(ThalovantError):
       on a ``plan_limit`` one.
     * ``code`` is the body's machine-readable code, for branching without
       reading the prose.
-    * ``detail`` is the API's own sentence, whole, exactly as sent.
+    * ``detail`` is the API's own sentence, whole, exactly as sent: the
+      body's ``detail``, else its ``message`` (the intercom refusals, such as
+      ``urgent_scope_required``, carry their sentence there).
     * ``fields`` names what a refusal is about -- the settings or secrets a
       chat app refused (``bridge_settings_invalid``, ``bridge_secrets_invalid``,
       ``bridge_url_not_public`` ...) -- by name, never by value. Empty when
@@ -289,14 +291,22 @@ def _problem_fields(problem: Mapping[str, Any] | None) -> tuple[str | None, str 
     object, it is FastAPI's envelope around a structured refusal -- what the
     API sends when its Problem+JSON handler has not lifted that object's
     members to the top -- so the code and the sentence are read from inside it.
-    Nothing is trimmed or shortened: ``detail`` is the whole sentence.
+    A body with no ``detail`` sentence gives its ``message`` instead, at the
+    top and then inside that object: the intercom refusals carry their
+    sentence there. Nothing is trimmed or shortened: ``detail`` is the whole
+    sentence.
     """
     if problem is None:
         return None, None
     member = problem.get("detail")
     nested: Mapping[str, Any] = member if isinstance(member, Mapping) else {}
     code = _problem_text(problem.get("code")) or _problem_text(nested.get("code"))
-    detail = _problem_text(member) or _problem_text(nested.get("detail"))
+    detail = (
+        _problem_text(member)
+        or _problem_text(nested.get("detail"))
+        or _problem_text(problem.get("message"))
+        or _problem_text(nested.get("message"))
+    )
     return code, detail
 
 

@@ -840,8 +840,13 @@ Diagnostic report:
 - `ThalovantAPIError`: a failed control-plane request. `status_code` is the
   HTTP status; `problem` is the whole error body as a `dict` when it is a JSON
   object; `code` is its machine-readable code and `detail` its whole
-  sentence, exactly as sent. The message is a bounded display line and never
-  repeats a value the body echoed back from the request. A structured refusal
+  sentence, exactly as sent (the body's `detail`, else its `message`, which
+  is where the intercom refusals put it). The message is a bounded display
+  line and never repeats a value the body echoed back from the request. On
+  an intercom route, `problem` keeps no `input` or `ctx` member at any depth:
+  they could repeat the words a person wrote. `retry_after_seconds` is how
+  long the API asked the caller to wait, from the body or from the
+  `Retry-After` or `RateLimit-Reset` header. A structured refusal
   keeps its fields in `problem`: `refused_images`, `allowed_images` and
   `allowed_repositories` for `platform_image_required`; `resource`, `limit`,
   `used` and `plan` for `plan_limit`. `fields` names what a refusal is

@@ -196,3 +196,27 @@ def test_an_unusable_2xx_token_answer_reads_the_same_whatever_it_holds(body):
 
     error = run(exercise())
     assert error.status_code is None and error.problem is None
+
+
+def test_a_device_login_token_carries_the_ai_disclosure_the_api_sent(monkeypatch):
+    disclosure = "Thalovant uses AI to answer you."
+    monkeypatch.setitem(DEVICE_TOKEN, "ai_disclosure", disclosure)
+
+    async def exercise():
+        async with Api() as api, AsyncThalovantControlPlane(api.url) as plane:
+            return await plane.poll_device_login("synthetic-device-code")
+
+    token = run(exercise())
+    assert token.ai_disclosure == disclosure
+    assert token.as_dict()["ai_disclosure"] == disclosure
+    assert "synthetic-device-token" not in repr(token)
+
+
+def test_a_token_without_an_ai_disclosure_reads_as_it_always_did():
+    from thalovant import ApiToken
+
+    token = ApiToken.from_dict(DEVICE_TOKEN)
+    assert token.ai_disclosure is None
+    assert set(token.as_dict()) == {"access_token", "token_type", "scopes", "expires_at", "token_id"}
+    for unusable in ("", "   ", 42, None, ["AI"]):
+        assert ApiToken.from_dict({**DEVICE_TOKEN, "ai_disclosure": unusable}).ai_disclosure is None

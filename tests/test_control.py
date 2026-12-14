@@ -523,6 +523,30 @@ def test_bootstrap_result_include_secrets_still_returns_everything():
         assert value in serialized, f"include_secrets=True lost {name}"
 
 
+def test_bootstrap_result_default_as_dict_strips_url_userinfo():
+    from thalovant.control import BootstrapIdentityResult, SelectedHubEndpoint
+
+    _, result, _ = _bootstrap_mqtt_result()
+    leaked = "wss://zoe.berube:synthetic-pass@hub.example.invalid:8443/hive"
+    shaped = BootstrapIdentityResult(
+        identity=result.identity,
+        hub={"id": "hub-1", "endpoints": {"wss": leaked, "list": [leaked, "plain text with @ sign"]},
+             "broken": "wss://[::1@x"},
+        client={"id": "c-1", "status": {"url": "https://user@example.invalid/x?y=1#z"}},
+        endpoint=SelectedHubEndpoint(protocol="wss", endpoint=leaked),
+    )
+
+    shown = shaped.as_dict()
+
+    assert "synthetic-pass" not in json.dumps(shown) and "zoe.berube" not in json.dumps(shown)
+    assert shown["selected_endpoint"] == "wss://hub.example.invalid:8443/hive"
+    assert shown["hub"]["endpoints"]["list"] == ["wss://hub.example.invalid:8443/hive", "plain text with @ sign"]
+    assert shown["client"]["status"]["url"] == "https://example.invalid/x?y=1#z"
+    assert shown["hub"]["broken"] == "wss://[::1@x"  # not a URL that parses: kept as it is
+    full = shaped.as_dict(include_secrets=True)
+    assert full["selected_endpoint"] == leaked and full["hub"] is shaped.hub
+
+
 def test_bootstrap_redaction_does_not_touch_the_wire_request():
     session, result, secrets = _bootstrap_mqtt_result()
 
