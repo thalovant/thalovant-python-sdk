@@ -4,6 +4,13 @@ Known issues, technical debt and security findings for `thalovant` (the Python S
 
 Test run behind this file: `python -m pytest -q` on Python 3.12, 1828 passed, 1 skipped (branch `feature/intercom-v1`, final-API round, 2026-11-11). `ruff`, `mypy` and `scripts/check-sdk-parity.py` also pass. (The 0.11.0 round before it: 1621 passed, 1 skipped.)
 
+## 2026-12-15: fixed (private report): `repr(ThalovantIdentity)` printed `user:password@` from `default_master`
+
+- `ThalovantIdentity` (`src/thalovant/identity.py`) marked only `access_key`, `password` and `metadata` `repr=False`; `default_master` was printed as written, so `print(identity)` or `log.debug("%r", identity)` leaked a password embedded in the hub URL while the docstring said `repr()` hides secrets. `as_dict()` already redacted it. Now `__repr__` redacts it.
+- `_redact_credentials` (`src/thalovant/protocols.py`) left `https:/user:pw@host` and `https:\\user:pw@host` untouched (`urlsplit` finds no authority in them). It strips them now.
+- Tests: `tests/test_identity.py::test_identity_repr_hides_userinfo_of_default_master`, `::test_redact_credentials_handles_single_slash_and_backslash_forms`.
+- Open: the default port differs between SDKs (Python and Node 5679, Rust 443) when an identity file has no `default_port`; the aliases differ too (Python ignores `defaultPort`, Rust ignores `hub_http_port`). Not changed here.
+
 ## 2026-12-14: fixed (CodeRabbit, PR 124): `_redact_credentials` rebuilt the host; README "safe to log"
 
 - `_redact_credentials` (`src/thalovant/protocols.py`) rebuilt the authority from `hostname` and `port`: `https://user:pw@[::1]:8443/hive` lost its brackets, a port that is no number (`:bad`, `:99999`) raised `ValueError` from `as_dict()` (and so from `doctor()`), and `https://user:pw@:8443` has no hostname, so the password stayed. It now cuts only the userinfo out of the network location; a value `urlsplit` refuses loses everything between `//` and the `@`. The MQTT endpoint and `ThalovantIdentity.default_master` both go through it.

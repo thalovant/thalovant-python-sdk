@@ -1,5 +1,15 @@
 # Maintenance Report
 
+## 2026-12-15: `repr()` of a `ThalovantIdentity` leaked a password in `default_master`
+
+Changed: `src/thalovant/identity.py` (`ThalovantIdentity.__repr__` shows `default_master` with `user:password@` removed; the dataclass-generated repr printed it as written), `src/thalovant/protocols.py` (`_redact_credentials` also strips userinfo from `https:/user:pw@host` and `https:\\user:pw@host`), `contracts/sdk-parity.json` (the `identity.py` and `protocols.py` reference digests are refreshed; no capability or consumer record changes), `CHANGELOG.md`.
+
+Reported privately by Akrem Ziani ([@akremziani](https://github.com/akremziani)) with a script. The Node SDK (`customInspect`/`toString` in `src/identity.ts`) and the Rust SDK (`impl Debug for Identity`) already redact `default_master`; their tests were not run for this change. Not changed: the default-port difference from the same report (Python and Node 5679, Rust 443; aliases differ), which changes behaviour for existing identity files and needs its own decision.
+
+Verification: `tests/test_identity.py` (`test_identity_repr_hides_userinfo_of_default_master`, `test_redact_credentials_handles_single_slash_and_backslash_forms`), `scripts/check-sdk-parity.py` ("SDK parity reference verified"), full `pytest -q` in a clean venv: 1901 passed before the digest refresh, plus 9 parity-gate failures that the refresh clears (48 passed in `tests/test_sdk_parity_contract.py`). `tests/test_config_concurrency.py` and `tests/test_listing.py` need the `thalovant_languages` package, which was not installed.
+
+Transparency Report: AI model Claude Sonnet 5.5 (Claude Code). Actions: reproduced both findings, wrote the fix, tests, changelog and digest refresh, opened the pull request. Oversight: none yet; PR review pending, not merged by the agent.
+
 ## 2026-12-14: Dependabot leaves the ovos-spec-tools reference cap alone
 
 Dependabot #123 raised the `dev` extra's ovos-spec-tools cap from `<1.17` to `<1.21`, and every Python test job failed: `tests/test_language_matching.py::test_matching_agrees_with_ovos_spec_tools_over_a_sweep` stops at `('ar', ['und-Arab'])` (the SDK gives `und-Arab`, 1.20.0a1 gives `None`). Measured locally with 1.20.0a1: 20 of the 57x57 single-tag pairs and 11 shared vector cases differ (AUDIT.md). The cap is deliberate (the `pyproject.toml` comment and AUDIT.md): following the new reference changes the `listing` vectors in every SDK. `.github/dependabot.yml` now ignores ovos-spec-tools 1.17 and later; #123 is left open for the owner to close. Nothing in the package changes, so there is no parity obligation.
