@@ -508,10 +508,15 @@ def test_identity_repr_hides_userinfo_of_default_master():
     ("value", "expected"),
     [
         ("https:/zoé:pw@host", "https:/host"),
+        ("https:zoé:pw@host.example", "https:host.example"),
+        ("WSS:zoé:pw@host:8443/x?q=1", "WSS:host:8443/x?q=1"),
+        ("https:zoé:p@w@host", "https:host"),
         ("https:\\\\zoé:pw@host/a@b", "https:\\\\host/a@b"),
         ("https:/zoé:p@w@host:8443/x?q=1", "https:/host:8443/x?q=1"),
         ("https://host/a@b", "https://host/a@b"),
         ("mailto:zoé@example.com", "mailto:zoé@example.com"),
+        ("mqtt:zoé@example.com", "mqtt:zoé@example.com"),
+        ("https:host/a@b", "https:host/a@b"),
         ("hub.example.com", "hub.example.com"),
     ],
 )

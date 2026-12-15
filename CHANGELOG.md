@@ -1,5 +1,10 @@
 # Changelog
 
+
+## Unreleased
+
+- **`_redact_credentials` strips userinfo from `https:user:pw@host`** (a special scheme: `http`, `https`, `ws`, `wss`, `ftp`, `file`, with no slash after the colon), which URL readers take as `https://user:pw@host`. It stayed in `as_dict()` and in `repr()` of an identity. Found by CodeRabbit on thalovant-rust-sdk#109. Other schemes still need a slash or backslash (`mqtt:zoé@example.com` is left alone).
+
 ## Unreleased
 
 - **`repr()` of a `ThalovantIdentity` no longer prints `user:password@` from `default_master`.** The field was printed as written, so `print(identity)` or `log.debug("%r", identity)` leaked a password embedded in the hub URL, although the class docstring said `repr()` hides secrets. `repr()` now shows the redacted URL (as `as_dict()` already did) and still leaves out `access_key`, `password` and `metadata`. Reported privately by Akrem Ziani ([@akremziani](https://github.com/akremziani)).

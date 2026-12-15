@@ -1,5 +1,13 @@
 # Maintenance Report
 
+## 2026-12-15: `https:user:pw@host` kept its password in redacted output
+
+Changed: `src/thalovant/protocols.py` (`_SLASHLESS_USERINFO` accepts no slash after a special scheme, case-insensitively), `tests/test_identity.py` (`test_redact_credentials_handles_single_slash_and_backslash_forms`, five new cases), `contracts/sdk-parity.json` (`protocols.py` reference digest), `CHANGELOG.md`, `AUDIT.md`. The Go, Rust, Kotlin, .NET and Swift SDKs have the same gap; they are fixed in their own pull requests, and every consumer records the new reference digest.
+
+Verification: `tests/test_identity.py` and `tests/test_control.py` (149 passed), `scripts/check-sdk-parity.py`; full `pytest -q` in the pull request.
+
+Transparency Report: AI model Claude Sonnet 5.5 (Claude Code). Actions: reproduced the leak on 0.14.3, changed the pattern, wrote the tests and notes. Oversight: none yet; PR review pending, not merged by the agent.
+
 ## 2026-12-15: `repr()` of a `ThalovantIdentity` leaked a password in `default_master`
 
 Changed: `src/thalovant/identity.py` (`ThalovantIdentity.__repr__` shows `default_master` with `user:password@` removed; the dataclass-generated repr printed it as written), `src/thalovant/protocols.py` (`_redact_credentials` also strips userinfo from `https:/user:pw@host` and `https:\\user:pw@host`), `contracts/sdk-parity.json` (the `identity.py` and `protocols.py` reference digests are refreshed; no capability or consumer record changes), `CHANGELOG.md`.
