@@ -18,7 +18,7 @@ Redaction runs on every string a hub or client map holds, so plain text that sta
 - `ThalovantIdentity` (`src/thalovant/identity.py`) marked only `access_key`, `password` and `metadata` `repr=False`; `default_master` was printed as written, so `print(identity)` or `log.debug("%r", identity)` leaked a password embedded in the hub URL while the docstring said `repr()` hides secrets. `as_dict()` already redacted it. Now `__repr__` redacts it.
 - `_redact_credentials` (`src/thalovant/protocols.py`) left `https:/user:pw@host` and `https:\\user:pw@host` untouched (`urlsplit` finds no authority in them). It strips them now.
 - Tests: `tests/test_identity.py::test_identity_repr_hides_userinfo_of_default_master`, `::test_redact_credentials_handles_single_slash_and_backslash_forms`.
-- Open: the default port differs between SDKs (Python and Node 5679, Rust 443) when an identity file has no `default_port`; the aliases differ too (Python ignores `defaultPort`, Rust ignores `hub_http_port`). Not changed here.
+- Fixed 2026-12-15: the default port is 5679 in every SDK when an identity file has no `default_port` (Rust was 443), and every SDK reads `default_port`, `defaultPort`, `port` and `hub_http_port` (Python lacked `defaultPort`, Rust lacked `hub_http_port`). The sign-in flow writes `default_port: 443` explicitly, so real hubs are unaffected. Reported by Akrem Ziani ([@akremziani](https://github.com/akremziani)).
 
 ## 2026-12-14: fixed (CodeRabbit, PR 124): `_redact_credentials` rebuilt the host; README "safe to log"
 
