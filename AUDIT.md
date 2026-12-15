@@ -4,6 +4,11 @@ Known issues, technical debt and security findings for `thalovant` (the Python S
 
 Test run behind this file: `python -m pytest -q` on Python 3.12, 1828 passed, 1 skipped (branch `feature/intercom-v1`, final-API round, 2026-11-11). `ruff`, `mypy` and `scripts/check-sdk-parity.py` also pass. (The 0.11.0 round before it: 1621 passed, 1 skipped.)
 
+## 2026-12-15: fixed: `https:user:pw@host` kept `user:pw@` in redacted output
+
+- `_redact_credentials` (`src/thalovant/protocols.py`) needed at least one slash or backslash after the scheme, so `https:user:pw@host` (read as `https://user:pw@host` by URL parsers) kept its password in `as_dict()` and in `repr(ThalovantIdentity)`. A special scheme now needs none.
+- Test: `tests/test_identity.py::test_redact_credentials_handles_single_slash_and_backslash_forms`.
+
 ## 2026-12-15: fixed (private report): `repr(ThalovantIdentity)` printed `user:password@` from `default_master`
 
 - `ThalovantIdentity` (`src/thalovant/identity.py`) marked only `access_key`, `password` and `metadata` `repr=False`; `default_master` was printed as written, so `print(identity)` or `log.debug("%r", identity)` leaked a password embedded in the hub URL while the docstring said `repr()` hides secrets. `as_dict()` already redacted it. Now `__repr__` redacts it.

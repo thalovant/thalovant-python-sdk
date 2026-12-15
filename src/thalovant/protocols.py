@@ -340,7 +340,12 @@ _USERINFO = re.compile(r"^((?:[A-Za-z][A-Za-z0-9+.-]*:)?//)[^/?#]*@")
 
 
 _URL_CONTROL_CHARACTERS = {ord(character): None for character in "\t\r\n"}
-_SLASHLESS_USERINFO = re.compile(r"^(\s*[A-Za-z][A-Za-z0-9+.\-]*:[/\\]+)[^/\\?#]*@")
+# A special scheme needs no slash: ``https:user:pw@host`` is ``https://user:pw@host``
+# to a URL reader. Any other scheme needs at least one slash or backslash.
+_SLASHLESS_USERINFO = re.compile(
+    r"^(\s*(?:(?:https?|wss?|ftp|file):[/\\]*|[A-Za-z][A-Za-z0-9+.\-]*:[/\\]+))[^/\\?#]*@",
+    re.IGNORECASE,
+)
 
 
 def _redact_credentials(value: str | None) -> str:
@@ -359,8 +364,8 @@ def _redact_credentials(value: str | None) -> str:
     except ValueError:
         return _USERINFO.sub(r"\1", value)
     if "@" not in parsed.netloc:
-        # ``urlsplit`` finds no authority in ``https:/user:pw@host`` or
-        # ``https:\\user:pw@host``, yet clients read both as ``https://``.
+        # ``urlsplit`` finds no authority in ``https:/user:pw@host``,
+        # ``https:\\user:pw@host`` or ``https:user:pw@host``, yet clients read all as ``https://``.
         squeezed = value.translate(_URL_CONTROL_CHARACTERS)
         return _SLASHLESS_USERINFO.sub(r"\1", squeezed) if _SLASHLESS_USERINFO.match(squeezed) else value
     return urlunsplit(parsed._replace(netloc=parsed.netloc.rpartition("@")[2]))
