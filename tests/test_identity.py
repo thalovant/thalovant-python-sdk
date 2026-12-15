@@ -482,3 +482,40 @@ def test_the_master_is_not_an_mqtt_endpoint():
     identity = ThalovantIdentity.from_mapping(SETUP_LINK_IDENTITY)
 
     assert identity.endpoint_for("mqtt") is None
+
+
+def test_identity_repr_hides_userinfo_of_default_master():
+    identity = ThalovantIdentity.from_mapping(
+        {
+            "access_key": "access-key-secret",
+            "password": "password-secret",
+            "site_id": "site",
+            "default_master": "wss://zoé:sentinel-pw@hub.example.com",
+            "metadata": {"note": "metadata-secret"},
+        }
+    )
+
+    for rendered in (repr(identity), str(identity), f"{identity!r}", "%r" % (identity,)):
+        assert "sentinel-pw" not in rendered
+        assert "metadata-secret" not in rendered
+        assert "default_master='wss://hub.example.com'" in rendered
+    # Serialization with secrets is unchanged.
+    assert "sentinel-pw" in identity.as_dict(include_secrets=True)["default_master"]
+    assert "sentinel-pw" not in repr(identity.as_dict())
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("https:/zoé:pw@host", "https:/host"),
+        ("https:\\\\zoé:pw@host/a@b", "https:\\\\host/a@b"),
+        ("https:/zoé:p@w@host:8443/x?q=1", "https:/host:8443/x?q=1"),
+        ("https://host/a@b", "https://host/a@b"),
+        ("mailto:zoé@example.com", "mailto:zoé@example.com"),
+        ("hub.example.com", "hub.example.com"),
+    ],
+)
+def test_redact_credentials_handles_single_slash_and_backslash_forms(value, expected):
+    from thalovant.protocols import _redact_credentials
+
+    assert _redact_credentials(value) == expected

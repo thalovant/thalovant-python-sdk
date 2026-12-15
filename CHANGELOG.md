@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **`repr()` of a `ThalovantIdentity` no longer prints `user:password@` from `default_master`.** The field was printed as written, so `print(identity)` or `log.debug("%r", identity)` leaked a password embedded in the hub URL, although the class docstring said `repr()` hides secrets. `repr()` now shows the redacted URL (as `as_dict()` already did) and still leaves out `access_key`, `password` and `metadata`. Reported privately by Akrem Ziani ([@akremziani](https://github.com/akremziani)).
+- **`_redact_credentials` also strips userinfo from `https:/user:pw@host` and `https:\\user:pw@host`**, which `urlsplit` reads as having no authority but clients read as `https://`. Found in the same report.
+
 ## 0.14.2 — Unreleased
 
 - **`as_dict()` keeps a redacted URL's host as written**: `_redact_credentials` cuts only `user:password@`, so an IPv6 host keeps its brackets, a malformed port no longer raises, and `user:password@:8443` loses its password too. Query strings are not redacted (the README no longer calls the output safe to log without saying so). Found by CodeRabbit on PR 124.

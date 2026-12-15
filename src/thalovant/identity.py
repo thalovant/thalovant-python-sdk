@@ -101,13 +101,13 @@ class MqttBrokerCredentials:
         return data
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class ThalovantIdentity:
     """HiveMind identity material provisioned by Thalovant.
 
-    ``repr()`` hides the secret fields (``access_key``, ``password``);
-    serialization is unaffected — use
-    ``as_dict(include_secrets=True)`` when persisting an identity file.
+    ``repr()`` hides the secret fields (``access_key``, ``password``) and the
+    ``user:pass@`` userinfo of ``default_master``; serialization is unaffected
+    — use ``as_dict(include_secrets=True)`` when persisting an identity file.
     """
 
     access_key: str = field(repr=False)
@@ -132,6 +132,20 @@ class ThalovantIdentity:
     #: same key to the hub. Not identity material: never serialized, and
     #: two identities read from different files are still equal.
     source_path: str | None = field(default=None, repr=False, compare=False)
+
+    def __repr__(self) -> str:
+        """Return a log-safe form: no secrets, no URL userinfo, no metadata."""
+
+        return (
+            f"{type(self).__name__}("
+            f"default_master={_redact_credentials(self.default_master)!r}, "
+            f"site_id={self.site_id!r}, "
+            f"default_port={self.default_port!r}, "
+            f"default_path={self.default_path!r}, "
+            f"data_plane_endpoints={self.data_plane_endpoints!r}, "
+            f"protocols={self.protocols!r}, "
+            f"mqtt={self.mqtt!r})"
+        )
 
     @classmethod
     def from_file(cls, path: str | Path) -> "ThalovantIdentity":

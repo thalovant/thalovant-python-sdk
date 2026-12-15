@@ -339,6 +339,10 @@ def _coerce_scheme(value: str, replacements: Mapping[str, str]) -> str:
 _USERINFO = re.compile(r"^((?:[A-Za-z][A-Za-z0-9+.-]*:)?//)[^/?#]*@")
 
 
+_URL_CONTROL_CHARACTERS = {ord(character): None for character in "\t\r\n"}
+_SLASHLESS_USERINFO = re.compile(r"^(\s*[A-Za-z][A-Za-z0-9+.\-]*:[/\\]+)[^/\\?#]*@")
+
+
 def _redact_credentials(value: str | None) -> str:
     """*value* without the ``user:password@`` of its authority.
 
@@ -355,5 +359,8 @@ def _redact_credentials(value: str | None) -> str:
     except ValueError:
         return _USERINFO.sub(r"\1", value)
     if "@" not in parsed.netloc:
-        return value
+        # ``urlsplit`` finds no authority in ``https:/user:pw@host`` or
+        # ``https:\\user:pw@host``, yet clients read both as ``https://``.
+        squeezed = value.translate(_URL_CONTROL_CHARACTERS)
+        return _SLASHLESS_USERINFO.sub(r"\1", squeezed) if _SLASHLESS_USERINFO.match(squeezed) else value
     return urlunsplit(parsed._replace(netloc=parsed.netloc.rpartition("@")[2]))
