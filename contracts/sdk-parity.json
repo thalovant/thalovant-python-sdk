@@ -952,7 +952,7 @@
       "src/thalovant/events.py": "f2d08216c6993d3374292589f6aa48f3bbf27d97f409cc03af32c37110bf1e95",
       "src/thalovant/home.py": "934f2618a39f35bd7d95b0ff8544b543e7089f8103aa89a5943c01735ccbefe6",
       "src/thalovant/hubs.py": "001bfe39919958d10381e3b6601211cd520d58fb7771adcd6ea722f754d70eaa",
-      "src/thalovant/identity.py": "afb2b247e38d9dbb2e463e0e2e3a09586691ff6eee8041fdaf848f52b6765406",
+      "src/thalovant/identity.py": "f223bc232e0d3e1b5dc70e445a28fab209f5806b974fd944e5222de98454d986",
       "src/thalovant/intents.py": "c1635476545bb0e6f9ad251bcfbe8097aa486627403a32d90fcfe29c6280d54d",
       "src/thalovant/intercom.py": "b88a83f81b4630027b00d7382794cd6c416188913e14704205e35fdfd0500c86",
       "src/thalovant/inventory.py": "4a5074289d34881d41253ea932df754461a3f954f0654c001a76054ec507dc49",

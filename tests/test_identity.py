@@ -162,6 +162,13 @@ def test_loads_identity_aliases():
     assert identity.default_port == 5680
 
 
+def test_identity_default_port_is_5679_and_every_spelling_is_read():
+    base = {"key": "key", "password": "password", "site": "site", "host": "http://hub.local"}
+    assert ThalovantIdentity.from_mapping(base).default_port == 5679
+    for name in ("default_port", "defaultPort", "port", "hub_http_port"):
+        assert ThalovantIdentity.from_mapping({**base, name: 5681}).default_port == 5681, name
+
+
 def test_identity_supports_reverse_proxy_path():
     identity = ThalovantIdentity.from_mapping(
         {

@@ -3,6 +3,7 @@
 
 ## Unreleased
 
+- **`ThalovantIdentity.from_mapping` reads `defaultPort`** as a spelling of `default_port`, as the Node, .NET, Kotlin, Swift and embedded-C SDKs do. The default port stays 5679; the Rust SDK now agrees. Reported by Akrem Ziani (@akremziani).
 - **`_redact_credentials` strips userinfo from `https:user:pw@host`** (a special scheme: `http`, `https`, `ws`, `wss`, `ftp`, `file`, with no slash after the colon), which URL readers take as `https://user:pw@host`. It stayed in `as_dict()` and in `repr()` of an identity. Found by CodeRabbit on thalovant-rust-sdk#109. Other schemes still need a slash or backslash (`mqtt:zoé@example.com` is left alone).
 
 ## Unreleased

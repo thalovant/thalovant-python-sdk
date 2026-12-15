@@ -1,5 +1,13 @@
 # Maintenance Report
 
+## 2026-12-15: default port and its spellings made the same in every SDK
+
+Changed: `src/thalovant/identity.py` (`from_mapping` also reads `defaultPort`), `tests/test_identity.py` (`test_identity_default_port_is_5679_and_every_spelling_is_read`), `contracts/sdk-parity.json` (`identity.py` reference digest), `CHANGELOG.md`, `AUDIT.md`. Measured first: seven of eight SDKs default to 5679 (Python, Node, Go, Kotlin, .NET, Swift, embedded-C); only Rust used 443. The control-plane sign-in writes `default_port: 443` explicitly in every SDK, so real hubs do not depend on the default. Decision: 5679 everywhere, all four spellings everywhere.
+
+Verification: `tests/test_identity.py` (35 passed), `ruff check`, `scripts/check-sdk-parity.py`.
+
+Transparency Report: AI model Claude Sonnet 5.5 (Claude Code). Actions: counted the defaults and aliases in the eight SDKs, made the change and test, wrote the notes. Oversight: decision confirmed by the owner; PR review pending.
+
 ## 2026-12-15: `https:user:pw@host` kept its password in redacted output
 
 Changed: `src/thalovant/protocols.py` (`_SLASHLESS_USERINFO` accepts no slash after a special scheme, case-insensitively), `tests/test_identity.py` (`test_redact_credentials_handles_single_slash_and_backslash_forms`, five new cases), `contracts/sdk-parity.json` (`protocols.py` reference digest), `CHANGELOG.md`, `AUDIT.md`. The Go, Rust, Kotlin, .NET and Swift SDKs have the same gap; they are fixed in their own pull requests, and every consumer records the new reference digest.

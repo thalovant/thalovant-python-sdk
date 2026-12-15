@@ -250,7 +250,7 @@ class ThalovantIdentity:
             aliases=("siteId", "site", "client_id", "clientId"),
         )
         default_port = _int_value(
-            values, "default_port", aliases=("port", "hub_http_port")
+            values, "default_port", aliases=("defaultPort", "port", "hub_http_port")
         )
         default_path = _optional_string(
             values,
