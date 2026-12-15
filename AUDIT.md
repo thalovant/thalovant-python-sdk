@@ -4,6 +4,10 @@ Known issues, technical debt and security findings for `thalovant` (the Python S
 
 Test run behind this file: `python -m pytest -q` on Python 3.12, 1828 passed, 1 skipped (branch `feature/intercom-v1`, final-API round, 2026-11-11). `ruff`, `mypy` and `scripts/check-sdk-parity.py` also pass. (The 0.11.0 round before it: 1621 passed, 1 skipped.)
 
+## 2026-12-15: known trade-off, slashless special-scheme text loses what precedes `@`
+
+Redaction runs on every string a hub or client map holds, so plain text that starts like a slashless special-scheme URL, such as `https:meet me @ 5pm` or `file:notes@2026.txt`, is shortened (`https: 5pm`, `file:2026.txt`). A URL reader treats those values as userinfo plus host, so they are cut on purpose: leaking a password costs more than a mangled note. Raised by CodeRabbit on the Go and Rust pull requests; not changed.
+
 ## 2026-12-15: fixed: `https:user:pw@host` kept `user:pw@` in redacted output
 
 - `_redact_credentials` (`src/thalovant/protocols.py`) needed at least one slash or backslash after the scheme, so `https:user:pw@host` (read as `https://user:pw@host` by URL parsers) kept its password in `as_dict()` and in `repr(ThalovantIdentity)`. A special scheme now needs none.
