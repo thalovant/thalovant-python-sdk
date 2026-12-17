@@ -450,7 +450,7 @@ class HubSession:
         wait: QuestionWait | None = None
         while True:
             try:
-                client = self._ensure()
+                client = self._ensure() if wait is None else self._ensure_within(wait)
             except ThalovantConnectionError as error:
                 if self._closed or not self._link_proven or not worth_waiting_for(error):
                     raise
@@ -471,6 +471,36 @@ class HubSession:
                     "The hub link was not back in time; the question was not sent."
                 )
             return client, {**kwargs, "timeout": deadline - time.monotonic()}
+
+    def _ensure_within(self, wait: QuestionWait) -> Any:
+        """:meth:`_ensure`, waited for no longer than *wait* has left.
+
+        The factory is synchronous and a handshake can take its whole timeout
+        to fail, so it runs on a helper thread. One that outlasts the question
+        finishes there: the client it makes is held for the next call.
+        """
+        done = threading.Event()
+        outcome: list[Any] = []
+
+        def attempt() -> None:
+            try:
+                outcome.append((True, self._ensure()))
+            except BaseException as error:  # noqa: BLE001 - handed to the caller
+                outcome.append((False, error))
+            finally:
+                done.set()
+
+        threading.Thread(target=attempt, name=f"{self._thread_name}-redial", daemon=True).start()
+        if not done.wait(wait.remaining()):
+            if wait.whole:
+                self._link_proven = False
+            raise ThalovantTimeoutError(
+                "The hub link was not back in time; the question was not sent."
+            )
+        ok, value = outcome[0]
+        if not ok:
+            raise value
+        return value
 
 
 class AsyncHubSession:
@@ -797,6 +827,8 @@ class AsyncHubSession:
                 else:
                     await asyncio.wait_for(self.connect(), wait.remaining())
             except asyncio.TimeoutError:
+                if wait is not None and wait.whole:
+                    self._link_proven = False
                 raise ThalovantConnectionError(late) from None
             except (ThalovantConnectionError, ThalovantTimeoutError) as error:
                 may_return = isinstance(error, ThalovantTimeoutError) or worth_waiting_for(error)

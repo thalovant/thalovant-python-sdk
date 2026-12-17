@@ -3,7 +3,7 @@
 
 ## Unreleased
 
-- **A question asked while the hub link is down is no longer lost.** `ask()` on `ThalovantClient`, `AsyncThalovantClient`, `HubSession` and `AsyncHubSession` waits for a link that was up and dropped, for up to six seconds and never past its `timeout`, then sends the question. The same when the link goes after it was found ready and before the first byte of the question is written. A question that may have reached the hub is never sent again, so a light is not switched twice. A hub that was never reached is not waited for, and after one wait has run out the next question fails at once until a link is up again.
+- **A question asked while the hub link is down is no longer lost.** `ask()` on `ThalovantClient`, `AsyncThalovantClient`, `HubSession` and `AsyncHubSession` waits for a link that was up and dropped, for up to six seconds and never past its `timeout`, then sends the question. The same when the link goes after it was found ready and before the first byte of the question is written. A question that may have reached the hub is never sent again, so a light is not switched twice. A hub that was never reached is not waited for, and after a wait of the whole six seconds has run out the next question fails at once until a link is up again.
 
 ## Unreleased
 

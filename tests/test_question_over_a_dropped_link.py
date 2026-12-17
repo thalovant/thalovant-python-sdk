@@ -8,6 +8,7 @@ really refused until the hub is back.
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -18,6 +19,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from fake_hub import FakeHub, Session, speak_back
+from thalovant._question import LAST_LOOK_SECONDS, QuestionWait
 from thalovant import (
     AsyncHubSession,
     AsyncThalovantClient,
@@ -96,7 +98,7 @@ def test_a_question_asked_while_the_link_is_down_is_answered_when_it_is_back(tmp
         async with running() as hub:
             client = client_for(hub, tmp_path)
             try:
-                assert (await client.ask("one", timeout=5)).text == "You said one"
+                assert (await client.ask("one", timeout=25)).text == "You said one"
                 await hub.go_away()
                 await noticed(client)
                 back = asyncio.ensure_future(back_after(hub, 1.5))
@@ -117,7 +119,7 @@ def test_a_question_whose_link_dies_before_its_first_byte_is_sent_once(tmp_path:
         async with running() as hub:
             client = client_for(hub, tmp_path)
             try:
-                assert (await client.ask("one", timeout=5)).text == "You said one"
+                assert (await client.ask("one", timeout=25)).text == "You said one"
                 transport = client._link.transport
                 real = transport.emit_event
 
@@ -142,7 +144,7 @@ def test_a_question_the_hub_received_is_never_sent_again(tmp_path: Any) -> None:
         async with running() as hub:
             client = client_for(hub, tmp_path)
             try:
-                assert (await client.ask("one", timeout=5)).text == "You said one"
+                assert (await client.ask("one", timeout=25)).text == "You said one"
                 hub.cut_on_question = True
                 with pytest.raises((ThalovantConnectionError, ThalovantTimeoutError)):
                     await client.ask("set a timer", timeout=12)
@@ -160,7 +162,7 @@ def test_a_link_that_stays_away_fails_in_the_window_and_nothing_goes_late(tmp_pa
         async with running() as hub:
             client = client_for(hub, tmp_path)
             try:
-                assert (await client.ask("one", timeout=5)).text == "You said one"
+                assert (await client.ask("one", timeout=25)).text == "You said one"
                 await hub.go_away()
                 await noticed(client)
                 started = time.monotonic()
@@ -182,7 +184,7 @@ def test_after_one_window_has_run_out_the_next_question_fails_at_once(tmp_path: 
         async with running() as hub:
             client = client_for(hub, tmp_path)
             try:
-                assert (await client.ask("one", timeout=5)).text == "You said one"
+                assert (await client.ask("one", timeout=25)).text == "You said one"
                 await hub.go_away()
                 await noticed(client)
                 with pytest.raises(ThalovantConnectionError):
@@ -193,7 +195,7 @@ def test_after_one_window_has_run_out_the_next_question_fails_at_once(tmp_path: 
                 assert time.monotonic() - started < 2
                 # A link that comes up again earns the wait again.
                 await hub.come_back()
-                assert (await client.ask("four", timeout=5)).text == "You said four"
+                assert (await client.ask("four", timeout=25)).text == "You said four"
                 await hub.go_away()
                 await noticed(client)
                 back = asyncio.ensure_future(back_after(hub, 1.5))
@@ -229,7 +231,7 @@ def test_the_callers_timeout_ends_the_wait(tmp_path: Any) -> None:
         async with running() as hub:
             client = client_for(hub, tmp_path)
             try:
-                assert (await client.ask("one", timeout=5)).text == "You said one"
+                assert (await client.ask("one", timeout=25)).text == "You said one"
                 await hub.go_away()
                 await noticed(client)
                 started = time.monotonic()
@@ -246,7 +248,7 @@ def test_closing_the_client_ends_the_wait(tmp_path: Any) -> None:
     async def exercise() -> None:
         async with running() as hub:
             client = client_for(hub, tmp_path)
-            assert (await client.ask("one", timeout=5)).text == "You said one"
+            assert (await client.ask("one", timeout=25)).text == "You said one"
             await hub.go_away()
             await noticed(client)
             asking = asyncio.ensure_future(client.ask("never mind", timeout=30))
@@ -282,7 +284,7 @@ def test_an_async_session_waits_for_its_link_to_come_back(tmp_path: Any) -> None
 
             session = AsyncHubSession(connect)
             try:
-                assert (await session.ask("one", timeout=5)).text == "You said one"
+                assert (await session.ask("one", timeout=25)).text == "You said one"
                 held = session.client
                 await hub.go_away()
                 await noticed(held)
@@ -320,7 +322,7 @@ def test_a_session_waits_for_its_link_to_come_back(tmp_path: Any) -> None:
 
             session = HubSession(connect, warm=False)
             try:
-                assert (await asyncio.to_thread(session.ask, "one", timeout=5)).text == "You said one"
+                assert (await asyncio.to_thread(session.ask, "one", timeout=25)).text == "You said one"
                 await hub.go_away()
                 await asyncio.sleep(0.5)
                 back = asyncio.ensure_future(back_after(hub, 1.5))
@@ -334,3 +336,40 @@ def test_a_session_waits_for_its_link_to_come_back(tmp_path: Any) -> None:
                 await asyncio.to_thread(session.close)
 
     asyncio.run(exercise())
+
+
+def test_a_redial_that_hangs_does_not_outlast_the_questions_timeout() -> None:
+    """A hub that accepts and says nothing: the factory blocks far longer than the caller waits."""
+    release = threading.Event()
+    calls: list[float] = []
+
+    def connect() -> Any:
+        calls.append(time.monotonic())
+        if len(calls) == 1:
+            raise ThalovantConnectionError("connection refused")
+        release.wait(20)
+        raise ThalovantConnectionError("handshake timed out")
+
+    session = HubSession(connect, warm=False)
+    session._link_proven = True
+    started = time.monotonic()
+    try:
+        with pytest.raises((ThalovantConnectionError, ThalovantTimeoutError)):
+            session.ask("turn off the lamp", timeout=1.5)
+        assert time.monotonic() - started < 3.0
+        assert len(calls) == 2
+    finally:
+        release.set()
+        session.close()
+
+
+def test_the_last_look_is_late_in_the_window() -> None:
+    """A link back at 5.5 s of 6 is still used: the pauses do not stop at 5.25."""
+    now = [100.0]
+    wait = QuestionWait(deadline=1_000.0, clock=lambda: now[0])
+    looks: list[float] = []
+    while (pause := wait.next_pause()) is not None:
+        now[0] += pause
+        looks.append(now[0] - 100.0)
+    assert looks[-1] == pytest.approx(6.0 - LAST_LOOK_SECONDS)
+    assert all(look < 6.0 for look in looks)

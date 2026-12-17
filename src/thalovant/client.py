@@ -1849,6 +1849,10 @@ class AsyncThalovantClient:
                 if wait is None and attempt < attempts:
                     if remaining <= 0:
                         raise ThalovantTimeoutError("Hub request deadline expired.") from None
+                    if self._link_proven and _worth_waiting_for(exc):
+                        # The question's window opens at its first failure, so
+                        # this redial and its send are inside it too.
+                        wait = _QuestionWait(deadline)
                     await self._close(timeout=remaining)
                     continue
                 if not (self.auto_reconnect and self._link_proven and _worth_waiting_for(exc)):

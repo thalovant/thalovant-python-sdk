@@ -26,6 +26,9 @@ from .errors import (
 WINDOW_SECONDS = 6.0
 #: The pause before each new look for the link; the last one repeats.
 PAUSES_SECONDS = (0.25, 0.5, 1.0, 1.5, 2.0)
+#: The last look is made this long before the window ends, so that a link
+#: back late in the window is still used and there is time left to send.
+LAST_LOOK_SECONDS = 0.25
 
 
 def worth_waiting_for(error: BaseException) -> bool:
@@ -62,8 +65,9 @@ class QuestionWait:
 
     def next_pause(self) -> float | None:
         """How long to wait before looking again, or ``None`` once the window is spent."""
-        pause = PAUSES_SECONDS[min(self._looks, len(PAUSES_SECONDS) - 1)]
-        if pause >= self.remaining():
+        latest = self.remaining() - LAST_LOOK_SECONDS
+        if latest <= 0.01:
             return None
+        pause = PAUSES_SECONDS[min(self._looks, len(PAUSES_SECONDS) - 1)]
         self._looks += 1
-        return pause
+        return min(pause, latest)
