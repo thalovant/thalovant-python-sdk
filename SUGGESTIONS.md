@@ -43,3 +43,9 @@
 - Problem: a question written to a connection that dies before the reply is lost, because resending it could run a skill twice (`AsyncThalovantClient._ask_reserved` stops at `published`).
 - Proposal: the hub remembers `(client key, request_id)` for a minute, drops a second copy and routes the first copy's reply to the connection the second arrived on. SDKs could then resend once, safely.
 - Impact: covers the half-open Wi-Fi case, the largest one left. Needs hivemind-core work and a capability flag so SDKs only resend to hubs that do this.
+
+## Abandon a dial that never returns
+
+- Problem: `HubSession` runs one connection attempt at a time. A `connect` callable with no timeout of its own that never returns means no further attempt.
+- Proposal: an optional ceiling on one attempt, after which its client is retired on arrival and a new attempt may start.
+- Impact: low for the SDK's own clients, whose handshakes are bounded.

@@ -3,6 +3,7 @@
 
 ## Unreleased
 
+- **A redial that hangs no longer blocks `HubSession` or `AsyncHubSession`.** The session held its lock for as long as a connection attempt took, so a hub that accepted the connection and then said nothing held up every later question, past its own `timeout`, and `close()`. An attempt now runs on its own: a question waits for it no longer than it has, `close()` does not wait for it, and there is still one attempt at a time.
 - **A question asked while the hub link is down is no longer lost.** `ask()` on `ThalovantClient`, `AsyncThalovantClient`, `HubSession` and `AsyncHubSession` waits for a link that was up and dropped, for up to six seconds and never past its `timeout`, then sends the question. The same when the link goes after it was found ready and before the first byte of the question is written. A question that may have reached the hub is never sent again, so a light is not switched twice. A hub that was never reached is not waited for, and after a wait of the whole six seconds has run out the next question fails at once until a link is up again.
 
 ## Unreleased

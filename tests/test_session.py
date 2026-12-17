@@ -346,6 +346,10 @@ def test_shutdown_rejects_new_subscriptions_before_the_active_call_finishes():
             real.acquire()
         def __exit__(self, *_args):
             real.release()
+        def acquire(self, *args, **kwargs):
+            return real.acquire(*args, **kwargs)
+        def release(self):
+            real.release()
     session._busy = Admission()
     caller = threading.Thread(target=lambda: session.ask("active"))
     closer = threading.Thread(target=session.close, name="session-closer")

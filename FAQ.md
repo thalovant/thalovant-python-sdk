@@ -97,3 +97,7 @@ Telegram lets only one reader fetch updates. Pause the bridge, wait a minute, th
 ## Does `ask()` retry when the connection to the hub drops?
 
 It waits and sends, it does not resend. A question asked while a link that was up is down waits up to six seconds (never past `timeout`) for the link, then goes out. Once any of it has been written to the socket it is never sent again, because nothing says whether the hub already has it: that `ask()` raises, and whether to ask again is the person's call. Implemented in `AsyncThalovantClient._ask_reserved`, `HubSession.ask` and `AsyncHubSession.ask`; tested in `tests/test_question_over_a_dropped_link.py`.
+
+### What happens to a question while a reconnect hangs?
+
+It fails within its own `timeout` (six seconds when the link had been up and the reconnect was already under way) and is not sent. `HubSession.close()` and `AsyncHubSession.close()` do not wait for the reconnect.

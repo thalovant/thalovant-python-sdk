@@ -125,3 +125,8 @@ Read at branch `feat/browser-sign-in` (from `main` 44b6e2b). Behind it: the full
 
 - Fixed: a question asked while the link was briefly down, or whose socket closed before the first byte, was lost (`tests/test_question_over_a_dropped_link.py`).
 - Known limit: a question written to a socket that then dies, including a half-open one that accepts the bytes, is still lost. The SDK cannot tell whether the hub has it, and the hub does not deduplicate by `request_id`. See SUGGESTIONS.md.
+
+## 2026-12-17: a redial that hangs
+
+- Fixed: `HubSession` and `AsyncHubSession` held their lock for the length of a connection attempt, so a hub that accepted and said nothing blocked later questions and `close()` (`tests/test_redial_does_not_block.py`).
+- Open: a `connect` callable that never returns still occupies the single dial for good. Questions and `close()` return, but no new attempt starts.
