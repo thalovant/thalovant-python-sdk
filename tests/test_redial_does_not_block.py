@@ -180,7 +180,7 @@ def test_a_question_behind_a_hanging_redial_keeps_its_own_timeout(tmp_path: Any)
             _, first = timed(lambda: session.ask("two", timeout=4), 9)
             assert isinstance(first, FAILURES)
             assert mute.dialled.is_set()
-            # The redial that question started is still hanging.
+            assert session._dialing is not None  # the redial that question started is still hanging
             waited, second = timed(lambda: session.ask("allume chez Zoé", timeout=2), 5)
             assert isinstance(second, FAILURES)
             assert waited < 3.5
@@ -199,6 +199,7 @@ def test_close_does_not_wait_for_a_hanging_redial(tmp_path: Any) -> None:
             time.sleep(0.5)
             _, first = timed(lambda: session.ask("two", timeout=4), 9)
             assert isinstance(first, FAILURES)
+            assert session._dialing is not None  # still dialling the silent listener
             waited, error = timed(session.close, 4)
             assert error is None
             assert waited < 2
@@ -441,6 +442,7 @@ def test_an_async_redial_that_hangs_holds_up_neither_a_question_nor_close(
                 # ...and the loop that was keeping the link has ended with it.
                 done, _ = await asyncio.wait({keeping}, timeout=3)
                 assert done
+                keeping.result()
             assert hub.questions == ["one"]
         finally:
             if mute is not None:
@@ -453,5 +455,155 @@ def test_an_async_redial_that_hangs_holds_up_neither_a_question_nor_close(
                 await asyncio.wait_for(session.close(), 10)
             with suppress(Exception):
                 await hub.stop()
+
+    asyncio.run(exercise())
+
+
+# -- what a question has left, and who is released by close() -----------------
+
+
+class Quiet:
+    """A client that answers and says what it was asked with."""
+
+    def __init__(self) -> None:
+        self.asked: list[dict[str, Any]] = []
+        self.closed = 0
+
+    def connection_info(self) -> Any:
+        return type("Info", (), {"phase": "ready"})()
+
+    def on(self, *_: Any) -> None:
+        pass
+
+    def close(self) -> None:
+        self.closed += 1
+
+    def ask(self, text: str, **kwargs: Any) -> str:
+        self.asked.append(kwargs)
+        return "ok"
+
+
+def test_a_question_has_only_what_the_dial_left_of_its_timeout() -> None:
+    client = Quiet()
+
+    def slow() -> Quiet:
+        time.sleep(0.8)
+        return client
+
+    session = HubSession(slow, warm=False)
+    try:
+        assert session.ask("hi", timeout=1.5) == "ok"
+        assert client.asked[0]["timeout"] < 0.8
+        # and a dial that outlasts it is the question's failure, not a late send
+        slower = Quiet()
+        late = HubSession(lambda: (time.sleep(1.2), slower)[1], warm=False)
+        try:
+            with pytest.raises(FAILURES):
+                late.ask("hi", timeout=1.0)
+            assert slower.asked == []
+        finally:
+            late.close()
+    finally:
+        session.close()
+
+
+def test_close_does_not_wait_for_a_retirement_the_dial_is_making() -> None:
+    retiring, release = threading.Event(), threading.Event()
+
+    class Stuck:
+        def close(self) -> None:
+            retiring.set()
+            release.wait(10)
+
+    session = HubSession(lambda: Quiet(), warm=False)
+    session._retired = Stuck()
+    try:
+        session.warm()
+        assert retiring.wait(5)
+        waited, error = timed(session.close, 4)
+        assert error is None and waited < 2
+    finally:
+        release.set()
+        session.close()
+
+
+def test_an_origin_retries_a_retirement_that_close_asked_for_during_a_dial() -> None:
+    dialling, release = threading.Event(), threading.Event()
+    closes: list[int] = []
+
+    class Failing:
+        def connect(self, timeout: float) -> None:
+            dialling.set()
+            release.wait(10)
+            raise ThalovantConnectionError("handshake timed out")
+
+        def close(self) -> None:
+            closes.append(1)
+            if len(closes) == 1:
+                raise OSError("close refused")
+
+    origin = OriginPreference("")
+    outcome: list[BaseException] = []
+
+    def dial() -> None:
+        try:
+            origin.connect(lambda _: Failing(), host="", connect_timeout=1)
+        except BaseException as error:
+            outcome.append(error)
+
+    thread = threading.Thread(target=dial, daemon=True)
+    thread.start()
+    assert dialling.wait(5)
+    waited, error = timed(origin.close, 4)
+    assert error is None and waited < 2
+    release.set()
+    thread.join(5)
+    assert not thread.is_alive()
+    assert len(closes) == 2 and origin._retired is None
+
+
+def test_async_waiters_are_released_by_close_even_if_the_factory_is_slow_to_give_up() -> None:
+    async def exercise() -> None:
+        async def stubborn() -> Any:
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                await asyncio.sleep(3)  # cleanup that takes its time
+                raise
+            return Quiet()
+
+        session = AsyncHubSession(stubborn)
+        waiting = asyncio.ensure_future(session.connect())
+        await asyncio.sleep(0.2)
+        started = time.monotonic()
+        await session.close()
+        with suppress(ThalovantConnectionError):
+            await asyncio.wait_for(waiting, 2)
+        assert waiting.done()
+        assert isinstance(waiting.exception(), ThalovantConnectionError)
+        assert time.monotonic() - started < 2
+
+    asyncio.run(exercise())
+
+
+def test_an_async_client_is_closed_through_a_second_cancellation() -> None:
+    async def exercise() -> None:
+        finished = asyncio.Event()
+
+        class Slow:
+            async def close(self) -> None:
+                await asyncio.sleep(0.3)
+                finished.set()
+
+        async def never() -> Any:
+            raise AssertionError("not dialled")
+
+        session = AsyncHubSession(never)
+        retiring = asyncio.ensure_future(session._retire(Slow()))
+        await asyncio.sleep(0.05)
+        retiring.cancel()
+        with suppress(asyncio.CancelledError):
+            await retiring
+        await asyncio.wait_for(finished.wait(), 2)
 
     asyncio.run(exercise())

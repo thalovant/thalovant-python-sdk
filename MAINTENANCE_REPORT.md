@@ -4,7 +4,7 @@
 
 Changed: `src/thalovant/session.py` (`HubSession`: the dial runs on its own thread, single-flight, and `_lock` is no longer held across it; `AsyncHubSession`: single-flight dial task, `close()` cancels it; `OriginPreference.close()` does not wait for a dial), `contracts/sdk-parity.json` (reference digest), `tests/test_session.py` (a test double gained `acquire`/`release`). Cause: `HubSession._ensure` held `_lock` across `connect()`, and `AsyncHubSession.connect` held its guard, so a question that gave up on a redial left the lock held.
 
-Verification: `tests/test_redial_does_not_block.py` (11 tests; the connection is cut and the port handed to a listener that accepts and stays silent; all 11 fail without the change), full `pytest -q`, `scripts/check-sdk-parity.py`.
+Verification: `tests/test_redial_does_not_block.py` (16 tests; the connection is cut and the port handed to a listener that accepts and stays silent; the first 11 fail without the change), full `pytest -q`, `scripts/check-sdk-parity.py`.
 
 Transparency Report: AI model Claude Sonnet 5.5 (Claude Code). Actions: wrote the failing tests, the change and these notes. Oversight: task set by the owner; merged on green CI under his standing permission, no human code review.
 

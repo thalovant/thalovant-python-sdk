@@ -192,6 +192,8 @@ class _DialPending(ThalovantTimeoutError):
 
 
 _LATE = "The hub link was not back in time; the question was not sent."
+#: A dial shorter than this is not taken out of the question's timeout.
+_NOTICEABLE_SECONDS = 0.05
 
 
 class HubSession:
@@ -308,7 +310,7 @@ class HubSession:
 
     def _run_dial(self, dial: _Dial, unattended: bool) -> None:
         try:
-            dial.client = self._open()
+            self._open(dial)
         except BaseException as error:
             dial.error = error
             if unattended and isinstance(error, (TypeError, AttributeError, ImportError)):
@@ -323,7 +325,7 @@ class HubSession:
                 dial.done = True
                 self._changed.notify_all()
 
-    def _open(self) -> Any:
+    def _open(self, dial: _Dial) -> None:
         """One attempt: a connected client, held. Runs on the dial's thread."""
         self._cleanup()
         started = self._clock()
@@ -338,12 +340,18 @@ class HubSession:
                     except BaseException as error:  # noqa: BLE001 - raised below
                         refused = error
                     else:
-                        self._client = client
+                        # Held and finished in one step: a caller that joins
+                        # this dial can never be handed a client that was
+                        # already taken away again.
+                        self._client = dial.client = client
+                        self._dialing = None
+                        dial.done = True
                         self._link_proven = True
                         self._retry_at = 0.0
                         self._retry_wait = float(self.policy.retry_seconds)
+                        self._changed.notify_all()
                         log.info("hub session opened in %dms", int((self._clock() - started) * 1000))
-                        return client
+                        return
                 # Not kept: the session was closed while this dialled, or the
                 # client cannot carry the subscriptions. It is not leaked.
                 self._retired = client
@@ -426,13 +434,19 @@ class HubSession:
         """How long the probe loop should wait before its next look."""
         return float(self.policy.probe_seconds if self.held else self.policy.probe_down_seconds)
 
-    def _cleanup(self) -> None:
+    def _cleanup(self, *, wait: bool = True) -> None:
         # Failed close retains ownership; a later call must finish retirement
-        # before building another client.
-        with self._cleanup_lock:
+        # before building another client. With ``wait`` off, a retirement
+        # that is already going on (the dial's own thread makes it) is left to
+        # finish rather than waited for.
+        if not self._cleanup_lock.acquire(blocking=wait):
+            return
+        try:
             if self._retired is not None:
                 self._retired.close()
                 self._retired = None
+        finally:
+            self._cleanup_lock.release()
 
     def _drop(self, client: Any) -> None:
         """Close *client*, but only while it is still the one held.
@@ -467,7 +481,7 @@ class HubSession:
                 client, self._client = self._client, None
             if client is not None:
                 self._retired = client
-            self._cleanup()
+            self._cleanup(wait=False)
 
     # -- calls -------------------------------------------------------------
 
@@ -563,9 +577,12 @@ class HubSession:
         outlasts the question goes on, and its client is held for the next call.
         """
         wait: QuestionWait | None = None
+        waited = False
+        began = time.monotonic()
         while True:
             client, dial, started = self._begin()
             if dial is not None:
+                waited = True
                 if not started:
                     if dial.spent and not dial.done:
                         raise _DialPending(_LATE)
@@ -591,11 +608,16 @@ class HubSession:
                     if self._closing_now.wait(pause):
                         raise
                     continue
-            if wait is None:
+            if not waited:
                 return client, kwargs
-            if wait.remaining() <= 0:
+            if wait is not None and wait.remaining() <= 0:
                 raise ThalovantConnectionError(_LATE)
-            return client, {**kwargs, "timeout": deadline - time.monotonic()}
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise ThalovantConnectionError(_LATE)
+            if wait is None and deadline - left - began < _NOTICEABLE_SECONDS:
+                return client, kwargs  # a dial that took no time costs the question none
+            return client, {**kwargs, "timeout": left}
 
 
 class AsyncHubSession:
@@ -663,6 +685,7 @@ class AsyncHubSession:
         self._dial_waiters = 0
         # An attempt a question waited a whole window for in vain.
         self._spent_dial: asyncio.Future[None] | None = None
+        self._shut_event: asyncio.Event | None = None
 
     @classmethod
     def for_identity(
@@ -762,6 +785,64 @@ class AsyncHubSession:
             self._wake = asyncio.Event()
         return self._wake
 
+    def _shut(self) -> asyncio.Event:
+        if self._shut_event is None:
+            self._shut_event = asyncio.Event()
+            if self._closed:
+                self._shut_event.set()
+        return self._shut_event
+
+    def _enlist(self) -> asyncio.Future[None]:
+        """The attempt under way, or a new one, with the caller counted as waiting for it."""
+        dial = self._dialing
+        if dial is None or dial.done():
+            dial = self._dialing = asyncio.ensure_future(self._dial_once())
+            dial.add_done_callback(_consume)
+            self._dial_waiters = 0
+        self._dial_waiters += 1
+        return dial
+
+    def _leave(self, dial: asyncio.Future[None]) -> None:
+        """A caller stops waiting for *dial*; the last one to go ends it."""
+        if self._dialing is dial and not dial.done():
+            self._dial_waiters -= 1
+            if self._dial_waiters <= 0:
+                self._dialing = None
+                dial.cancel()
+
+    async def _wait_dial(self, dial: asyncio.Future[None], timeout: float | None) -> bool:
+        """Wait for *dial*; ``False`` when *timeout* ran out first.
+
+        A caller that is cancelled, that runs out of time, or whose session is
+        closed leaves the attempt without ending it for anyone else.
+        """
+        shut = asyncio.ensure_future(self._shut().wait())
+        try:
+            # asyncio.wait, so that a caller's own cancellation is not the dial's.
+            await asyncio.wait({dial, shut}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        except asyncio.CancelledError:
+            self._leave(dial)
+            raise
+        finally:
+            shut.cancel()
+        if self._closed:
+            self._leave(dial)
+            raise ThalovantConnectionError("Hub session is closed")
+        if not dial.done():
+            self._leave(dial)
+            return False
+        return True
+
+    def _finished(self, dial: asyncio.Future[None]) -> None:
+        """Raise why *dial* ended without a link, or return when there is one."""
+        if dial.cancelled():
+            raise ThalovantConnectionError("The hub connection was cancelled.")
+        dial.result()
+        if self._closed or self._client is None:
+            raise ThalovantConnectionError(
+                "Hub session is closed" if self._closed else "The hub link ended as it came up."
+            )
+
     async def connect(self) -> None:
         """Make one attempt: return with a live link, or raise why there is none.
 
@@ -776,27 +857,9 @@ class AsyncHubSession:
             raise ThalovantConnectionError("Hub session is closed")
         if self._client is not None and _alive_now(self._client):
             return
-        dial = self._dialing
-        if dial is None or dial.done():
-            dial = self._dialing = asyncio.ensure_future(self._dial_once())
-            dial.add_done_callback(_consume)
-            self._dial_waiters = 0
-        self._dial_waiters += 1
-        try:
-            # asyncio.wait, so that a caller's own cancellation is not the dial's.
-            await asyncio.wait({dial})
-        except asyncio.CancelledError:
-            if self._dialing is dial:
-                self._dial_waiters -= 1
-                if self._dial_waiters <= 0:
-                    self._dialing = None
-                    dial.cancel()
-            raise
-        if dial.cancelled():
-            raise ThalovantConnectionError(
-                "Hub session is closed" if self._closed else "The hub connection was cancelled."
-            )
-        dial.result()
+        dial = self._enlist()
+        await self._wait_dial(dial, None)
+        self._finished(dial)
 
     async def _dial_once(self) -> None:
         async with self._guard():
@@ -899,13 +962,18 @@ class AsyncHubSession:
 
     async def _retire(self, client: Any) -> None:
         self._bound = [bound for bound in self._bound if bound[3] is not client]
+        # Run to the end even when this is cancelled again meanwhile: a client
+        # nobody holds is not closed by anyone else.
+        closing = asyncio.ensure_future(client.close())
+        closing.add_done_callback(_consume)
         with contextlib.suppress(Exception):
-            await client.close()
+            await asyncio.shield(closing)
 
     async def close(self) -> None:
         """Close the link and stop :meth:`run`. A closed session cannot be reopened."""
         self._closed = True
         self._waker().set()
+        self._shut().set()
         # An attempt under way is ended, not waited for: it holds the guard
         # until its handshake is over, and retires whatever it built itself.
         dial = self._dialing
@@ -938,6 +1006,8 @@ class AsyncHubSession:
             else:
                 await self.connect()
         client = self._client
+        if client is None:
+            raise ThalovantConnectionError("The hub link ended as it came up.")
         try:
             return await getattr(client, method)(*args, **kwargs)
         except (ThalovantRuntimeError, ThalovantNoReplyError):
@@ -957,6 +1027,8 @@ class AsyncHubSession:
         """
         deadline = time.monotonic() + float(kwargs.get("timeout", 12.0))
         wait: QuestionWait | None = None
+        waited = False
+        began = time.monotonic()
         while True:
             under_way = self._dialing
             joining = under_way is not None and not under_way.done()
@@ -968,23 +1040,24 @@ class AsyncHubSession:
             limit: float | None = wait.remaining() if wait is not None else deadline - time.monotonic()
             if limit is not None and not math.isfinite(limit):
                 limit = None
-            attempt = asyncio.ensure_future(self.connect())
+            if self._closed:
+                raise ThalovantConnectionError("Hub session is closed")
+            if self._client is not None and _alive_now(self._client):
+                dial = None
+            else:
+                dial = self._enlist()
+                if not await self._wait_dial(dial, limit):
+                    if wait is not None and wait.whole:
+                        self._link_proven = False
+                        if self._dialing is dial:
+                            self._spent_dial = dial
+                    raise ThalovantConnectionError(_LATE) from ThalovantTimeoutError(
+                        "Hub connection deadline expired."
+                    )
             try:
-                finished, _ = await asyncio.wait({attempt}, timeout=limit)
-            except asyncio.CancelledError:
-                attempt.cancel()
-                raise
-            if not finished:
-                if wait is not None and wait.whole:
-                    self._link_proven = False
-                    self._spent_dial = self._dialing
-                attempt.cancel()
-                await asyncio.wait({attempt})
-                raise ThalovantConnectionError(_LATE) from ThalovantTimeoutError(
-                    "Hub connection deadline expired."
-                )
-            try:
-                attempt.result()
+                if dial is not None:
+                    waited = True
+                    self._finished(dial)
             except (ThalovantConnectionError, ThalovantTimeoutError) as error:
                 may_return = isinstance(error, ThalovantTimeoutError) or worth_waiting_for(error)
                 if self._closed or not self._link_proven or not may_return:
@@ -1003,11 +1076,16 @@ class AsyncHubSession:
                 if self._closed:
                     raise
                 continue
-            if wait is None:
+            if not waited:
                 return kwargs
-            if wait.remaining() <= 0:
+            if wait is not None and wait.remaining() <= 0:
                 raise ThalovantConnectionError(_LATE)
-            return {**kwargs, "timeout": deadline - time.monotonic()}
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise ThalovantConnectionError(_LATE)
+            if wait is None and deadline - left - began < _NOTICEABLE_SECONDS:
+                return kwargs  # a dial that took no time costs the question none
+            return {**kwargs, "timeout": left}
 
 
 def _consume(future: asyncio.Future[Any]) -> None:
@@ -1119,6 +1197,9 @@ class OriginPreference:
                 raise ValueError("origin budgets must be finite and positive")
         self._connect_lock = threading.Lock()
         self._retired: Any = None
+        # close() was called while a dial held the lock: that dial's thread
+        # tries the retirement again when it is done.
+        self._retire_again = False
         self.address = str(address or "").strip()
         self.handshake_seconds = handshake_seconds
         self.cooldown_seconds = cooldown_seconds
@@ -1143,27 +1224,44 @@ class OriginPreference:
         ``build(handshake_seconds)`` returns an unconnected client.
         """
         with self._connect_lock:
-            self._cleanup()
-            if not self.address or not host or self.cooling_down:
-                return self._dial(build, handshake_seconds, connect_timeout)
-            started = self._clock()
             try:
-                with preferred_origin(host, self.address):
-                    client = self._dial(build, self.handshake_seconds, connect_timeout)
-            except Exception as error:
-                # Failed retirement still owns a transport. Do not open a
-                # replacement until close succeeds, including on the next call.
-                if self._retired is not None:
-                    raise
-                self._quiet_until = self._clock() + self.cooldown_seconds
-                log.warning(
-                    "hub origin %s did not answer (%s); falling back to DNS for %ds",
-                    self.address, type(error).__name__, int(self.cooldown_seconds),
-                )
-                return self._dial(build, handshake_seconds, connect_timeout)
-            self._quiet_until = 0.0
-            log.info("hub via %s in %dms", self.address, int((self._clock() - started) * 1000))
-            return client
+                return self._connect(build, host, connect_timeout, handshake_seconds)
+            finally:
+                if self._retire_again:
+                    self._retire_again = False
+                    try:
+                        self._cleanup()
+                    except Exception:
+                        log.warning("a hub client that failed to close is still held", exc_info=True)
+
+    def _connect(
+        self,
+        build: Callable[[float | None], Any],
+        host: str,
+        connect_timeout: float,
+        handshake_seconds: float | None,
+    ) -> Any:
+        self._cleanup()
+        if not self.address or not host or self.cooling_down:
+            return self._dial(build, handshake_seconds, connect_timeout)
+        started = self._clock()
+        try:
+            with preferred_origin(host, self.address):
+                client = self._dial(build, self.handshake_seconds, connect_timeout)
+        except Exception as error:
+            # Failed retirement still owns a transport. Do not open a
+            # replacement until close succeeds, including on the next call.
+            if self._retired is not None:
+                raise
+            self._quiet_until = self._clock() + self.cooldown_seconds
+            log.warning(
+                "hub origin %s did not answer (%s); falling back to DNS for %ds",
+                self.address, type(error).__name__, int(self.cooldown_seconds),
+            )
+            return self._dial(build, handshake_seconds, connect_timeout)
+        self._quiet_until = 0.0
+        log.info("hub via %s in %dms", self.address, int((self._clock() - started) * 1000))
+        return client
 
     def _dial(self, build: Callable[[float | None], Any], handshake: float | None, timeout: float) -> Any:
         client = build(handshake)
@@ -1186,8 +1284,9 @@ class OriginPreference:
         Never waits for a dial that is under way.
         """
         if not self._connect_lock.acquire(blocking=False):
-            # A dial is under way. It retires its own failed attempt, and the
-            # next connect retries one whose close failed.
+            # A dial is under way. It retires its own failed attempt and, once
+            # it is over, tries again for one whose close failed.
+            self._retire_again = True
             return
         try:
             self._cleanup()
