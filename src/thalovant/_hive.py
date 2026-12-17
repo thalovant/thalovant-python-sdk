@@ -42,6 +42,7 @@ from .errors import (
     ThalovantHubRefusedError,
     ThalovantRuntimeError,
     ThalovantTimeoutError,
+    _NotSentError,
 )
 from .events import ThalovantBinary, _runtime_bus_context
 from .identity import ThalovantIdentity
@@ -886,7 +887,7 @@ class AsyncHiveMindTransport:
         if carrier is None or protocol is None or not self.is_connected():
             error = self.last_error()
             detail = f": {redact_error_text(error)}" if error else ""
-            raise ThalovantConnectionError(
+            raise _NotSentError(
                 f"HiveMind {self.carrier_name} transport is not connected{detail}"
             )
         return carrier, protocol
@@ -911,13 +912,19 @@ class AsyncHiveMindTransport:
     ) -> Any:
         try:
             if carrier is not self._carrier:
-                raise ThalovantConnectionError(
+                raise _NotSentError(
                     f"HiveMind {self.carrier_name} transport is not connected"
                 )
             try:
                 result = None
-                for frame in protocol.seal(message):
-                    result = await carrier.send(frame, self.send_timeout)
+                for index, frame in enumerate(protocol.seal(message)):
+                    try:
+                        result = await carrier.send(frame, self.send_timeout)
+                    except _NotSentError as error:
+                        if index == 0:
+                            raise
+                        # Part of the message is out: no longer "not sent".
+                        raise ThalovantConnectionError(str(error)) from None
                 return result
             except (ThalovantConnectionError, ThalovantTimeoutError) as error:
                 self._fail_live(carrier, error)
@@ -1095,7 +1102,7 @@ class _WSSCarrier:
     async def send(self, frame: str | bytes, timeout: float) -> None:
         ws = self._ws
         if ws is None or ws.closed:
-            raise ThalovantConnectionError("HiveMind WSS transport is not connected.")
+            raise _NotSentError("HiveMind WSS transport is not connected.")
         try:
             if isinstance(frame, str):
                 await asyncio.wait_for(ws.send_str(frame), timeout)

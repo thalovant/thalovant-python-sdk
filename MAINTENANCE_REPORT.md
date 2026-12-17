@@ -1,5 +1,13 @@
 # Maintenance Report
 
+## 2026-12-17: a question asked while the hub link is down waits for the link
+
+Changed: `src/thalovant/_question.py` (new: the 6 s window and its pauses), `client.py` (`AsyncThalovantClient._ask_reserved`), `session.py` (`HubSession._client_for_question`, `AsyncHubSession._link_for_question`), `_hive.py` and `errors.py` (`_NotSentError`: a link gone before the first byte), `contracts/sdk-parity.json`, `CHANGELOG.md`, `FAQ.md`, `AUDIT.md`, `SUGGESTIONS.md`. Ported from the Thalovant Mini firmware (thalovant-esp32 #88). Measured first on `main` against the in-process hub: a question asked while the hub was away for 1.5 s was lost by the client and by both sessions, and so was one whose socket closed between the readiness check and the write.
+
+Verification: `tests/test_question_over_a_dropped_link.py` (10 tests; the connection is cut and the hub's port closed and reopened), full `pytest -q`, `scripts/check-sdk-parity.py`. Not tried on a Mark II.
+
+Transparency Report: AI model Claude Sonnet 5.5 (Claude Code). Actions: surveyed, wrote the failing tests, the change and these notes. Oversight: task set by the owner; merged on green CI under his standing permission, no human code review.
+
 ## 2026-12-15: default port and its spellings made the same in every SDK
 
 Changed: `src/thalovant/identity.py` (`from_mapping` also reads `defaultPort`), `tests/test_identity.py` (`test_identity_default_port_is_5679_and_every_spelling_is_read`), `contracts/sdk-parity.json` (`identity.py` reference digest), `CHANGELOG.md`, `AUDIT.md`. Measured first: seven of eight SDKs default to 5679 (Python, Node, Go, Kotlin, .NET, Swift, embedded-C); only Rust used 443. The control-plane sign-in writes `default_port: 443` explicitly in every SDK, so real hubs do not depend on the default. Decision: 5679 everywhere, all four spellings everywhere.
