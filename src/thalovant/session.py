@@ -817,9 +817,10 @@ class AsyncHubSession:
         closed leaves the attempt without ending it for anyone else.
         """
         shut = asyncio.ensure_future(self._shut().wait())
+        waiting: set[asyncio.Future[Any]] = {dial, shut}
         try:
             # asyncio.wait, so that a caller's own cancellation is not the dial's.
-            await asyncio.wait({dial, shut}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait(waiting, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
         except asyncio.CancelledError:
             self._leave(dial)
             raise
