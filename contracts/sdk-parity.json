@@ -1002,7 +1002,7 @@
       "src/thalovant/native_auth.py": "b43af96f0f72b281efffac6cd848b42f6128d72f99f2b29468be0cda02d4b69b",
       "src/thalovant/protocols.py": "9e90b7751af9bccfca5064ba57b507d950cce9245602252473437f2d8d904435",
       "src/thalovant/rich.py": "7b4046ead3abca687e7cd353e653ced2e60b66f6d0b8b776367e8172fe218beb",
-      "src/thalovant/session.py": "8467c6814a1ebf6a8d141a3c202977b190f14d31833d51e29e60319f21bf27a0",
+      "src/thalovant/session.py": "f9934f6e9f3ed1ec7054eff048fcba8f76949eaab7c3acd3c2486d379de2b351",
       "src/thalovant/subscriptions.py": "69f4f2c03a0824912c35a29b9f3ac4e72ba4ad98d88da0ef337467b10cb826a3",
       "src/thalovant/transport.py": "5e7c9ca7cd29713536a274383c1b5c2876a3a617fcc1cc1236b492204446542c"
     }
@@ -1059,7 +1059,8 @@
     "45c675d3175249f07bc73589f88f049c8dbec34f0064515c8b176d5ef03c89fd",
     "5a17762611ba15c973d9561fafae4136ee77dbde90be8997a190074164965975",
     "e1c20e173380b840e8f581b8d0e0abe001587e657086021020889de30d8edb5f",
-    "1d789d9a59eaa6ab00e820e34ffaf8099d5f4376db46d113998e88fb7dba8f03"
+    "1d789d9a59eaa6ab00e820e34ffaf8099d5f4376db46d113998e88fb7dba8f03",
+    "74308d18b1bf2cec7f93133325c62b5076f53ddbc8c16c00f1d332d7ec34879d"
   ],
   "schema_version": 1
 }
