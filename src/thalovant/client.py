@@ -51,6 +51,8 @@ from ._loop import LoopThread as _LoopThread
 from ._loop import OffLoop as _OffLoop
 from ._loop import on_loop_thread as _on_loop_thread
 from ._loop import spawn as _spawn
+from ._question import QuestionWait as _QuestionWait
+from ._question import worth_waiting_for as _worth_waiting_for
 from ._version import USER_AGENT
 from .context import request_context
 from .conversation import AsyncThalovantConversation, ThalovantConversation
@@ -61,6 +63,7 @@ from .errors import (
     ThalovantRuntimeError,
     ThalovantTimeoutError,
     ThalovantUnsupportedProtocolError,
+    _NotSentError,
 )
 from .events import (
     CONVERSATION_SESSION_FIELDS,
@@ -425,6 +428,14 @@ class AsyncThalovantClient:
         )
         self._link: _NativeLink | _SyncLink = _link_for(self._transport)
         self._connected = False
+        # Whether this client has had a link since it was last closed and
+        # since a question last waited for one in vain. Only then does a
+        # question wait for the link: a hub that was away all along is said
+        # at once. See _question.py.
+        self._link_proven = False
+        # Counts the caller's own close() calls, which end a question's wait;
+        # the closes a retry makes itself do not.
+        self._caller_closes = 0
         # Read from the caller's thread by the sync client, so guarded.
         self._reply_ids_lock = threading.Lock()
         self._active_reply_ids: set[tuple[str, str]] = set()
@@ -697,6 +708,7 @@ class AsyncThalovantClient:
                             cancel(timeout_error())
                         elif not cancelled.is_set():
                             self._connected = True
+                            self._link_proven = True
                         break
                     await _wait_any((cancelled,), min(_SETTLE_POLL, max(0.0, deadline - time.monotonic())))
                 if not cancelled.is_set():
@@ -772,6 +784,12 @@ class AsyncThalovantClient:
         A timeout retains cleanup ownership. Use ``wait_closed`` to observe
         actual completion before handing this identity to another client.
         """
+        self._caller_closes += 1
+        self._link_proven = False
+        await self._close(timeout)
+
+    async def _close(self, timeout: float | None = None) -> None:
+        """Close the link; a question's own retry closes through this."""
         self._enter()
         budget = self._hard_connect_timeout if timeout is None else timeout
         if not math.isfinite(budget) or budget <= 0:
@@ -1798,10 +1816,16 @@ class AsyncThalovantClient:
             request_id=request_id,
         )
         last_error: BaseException | None = None
-        published = asyncio.Event()
         attempts = self.reconnect_attempts + 1 if self.auto_reconnect else 1
-        for attempt in range(attempts):
+        attempt = 0
+        wait: _QuestionWait | None = None
+        closes = self._caller_closes
+        while True:
+            published = asyncio.Event()
             try:
+                if wait is not None:
+                    # The redial is bounded by the window; the reply is not.
+                    await self._connect(wait.remaining())
                 return await self._query(
                     prompt,
                     timeout=deadline - time.monotonic(),
@@ -1811,17 +1835,41 @@ class AsyncThalovantClient:
                     session_id=_session_id_from_context(request),
                     direct=False,
                     published=published,
+                    send_by=None if wait is None else wait.send_by,
                 )
             except ThalovantConnectionError as exc:
                 last_error = exc
-                if published.is_set():
+                # Once any of it may be with the hub, it is never sent again.
+                if published.is_set() and not isinstance(exc, _NotSentError):
                     raise
-                if attempt + 1 >= attempts:
+                if self._caller_closes != closes:
                     break
+                attempt += 1
                 remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise ThalovantTimeoutError("Hub request deadline expired.") from None
-                await self.close(timeout=remaining)
+                if wait is None and attempt < attempts:
+                    if remaining <= 0:
+                        raise ThalovantTimeoutError("Hub request deadline expired.") from None
+                    if self._link_proven and _worth_waiting_for(exc):
+                        # The question's window opens at its first failure, so
+                        # this redial and its send are inside it too.
+                        wait = _QuestionWait(deadline)
+                    await self._close(timeout=remaining)
+                    continue
+                if not (self.auto_reconnect and self._link_proven and _worth_waiting_for(exc)):
+                    break
+                if wait is None:
+                    wait = _QuestionWait(deadline)
+                pause = wait.next_pause()
+                if pause is None:
+                    if wait.whole:
+                        self._link_proven = False
+                    break
+                until = time.monotonic() + pause
+                # Sliced, so that a close() ends the wait.
+                while self._caller_closes == closes and time.monotonic() < until:  # noqa: ASYNC110
+                    await asyncio.sleep(min(0.05, max(0.0, until - time.monotonic())))
+                if self._caller_closes != closes:
+                    break
         raise ThalovantConnectionError(
             "HiveMind transport failed while waiting for reply."
         ) from last_error
@@ -1838,6 +1886,7 @@ class AsyncThalovantClient:
         query_id: str | None = None,
         direct: bool = True,
         published: asyncio.Event | None = None,
+        send_by: float | None = None,
     ) -> ThalovantReply:
         request_id = request_id or _new_request_id()
         query_id = query_id or request_id
@@ -1846,7 +1895,7 @@ class AsyncThalovantClient:
             return await self._query_reserved(
                 text, timeout=timeout, lang=lang, context=context,
                 session_id=session_id, request_id=request_id, query_id=query_id,
-                direct=direct, published=published,
+                direct=direct, published=published, send_by=send_by,
             )
 
         if not direct:
@@ -1899,6 +1948,7 @@ class AsyncThalovantClient:
         query_id: str | None = None,
         direct: bool = True,
         published: asyncio.Event | None = None,
+        send_by: float | None = None,
     ) -> ThalovantReply:
         prompt = text.strip()
         if not prompt:
@@ -2132,6 +2182,8 @@ class AsyncThalovantClient:
             if time.monotonic() >= collection_deadline():
                 finish_at_deadline()
                 return
+            if send_by is not None and time.monotonic() >= send_by:
+                raise _NotSentError("The hub link was not back in time; the question was not sent.")
             # Admission is atomic with the final deadline/cancellation check.
             # An admitted write may finish late, but is never replayed.
             if published is not None:

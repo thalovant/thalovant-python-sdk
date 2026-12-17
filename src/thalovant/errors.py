@@ -18,6 +18,15 @@ class ThalovantConnectionError(ThalovantError):
     """Raised when the HiveMind HTTP connection cannot be established."""
 
 
+class _NotSentError(ThalovantConnectionError):
+    """A link that was gone before the first byte of a message was written.
+
+    Private, and a ``ThalovantConnectionError`` to every caller. ``ask()``
+    reads it: only this, and a link that never became ready, let a question
+    wait for the link and go out later.
+    """
+
+
 class ThalovantTimeoutError(ThalovantError):
     """Raised when a hub does not answer before the configured timeout."""
 

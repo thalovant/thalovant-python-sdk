@@ -32,6 +32,7 @@ from typing import Any, Awaitable, Callable, Iterator
 from urllib.parse import urlsplit
 
 from ._loop import spawn
+from ._question import QuestionWait, worth_waiting_for
 from .errors import (
     ThalovantClientKeyRejectedError,
     ThalovantConnectionError,
@@ -199,6 +200,10 @@ class HubSession:
         self._client: Any = None
         self._retired: Any = None
         self._closed = False
+        # Whether this session has had a link since a question last waited
+        # for one in vain: only then does a question wait (_question.py).
+        self._link_proven = False
+        self._closing_now = threading.Event()
         self._lock = threading.Lock()
         # Held for the duration of a call. The client reconnects inside ask()
         # and the transport reports not-connected meanwhile; a probe landing
@@ -276,6 +281,7 @@ class HubSession:
                     self._retry_wait = self.policy.next_wait(self._retry_wait)
                     raise
                 self._client = client
+                self._link_proven = True
                 self._retry_at = 0.0
                 self._retry_wait = float(self.policy.retry_seconds)
                 log.info("hub session opened in %dms", int((self._clock() - started) * 1000))
@@ -378,6 +384,7 @@ class HubSession:
         """
         with self._lock:
             self._closed = True
+        self._closing_now.set()
         with self._busy:
             with self._lock:
                 client, self._client = self._client, None
@@ -388,7 +395,12 @@ class HubSession:
     # -- calls -------------------------------------------------------------
 
     def ask(self, text: str, **kwargs: Any) -> Any:
-        """``client.ask`` on a live session, without replaying an ambiguous call."""
+        """``client.ask`` on a live session, without replaying an ambiguous call.
+
+        A question asked while a link that was up is down waits for the link
+        to come back, for up to six seconds and never past ``timeout``, and is
+        then sent. One that may have reached the hub is never sent again.
+        """
         return self._call("ask", text, **kwargs)
 
     def emit(self, event_type: str, data: Any = None, context: Any = None) -> Any:
@@ -412,7 +424,10 @@ class HubSession:
                 stale = held is not None and not alive(held)
             if stale:
                 self._drop(held)
-            client = self._ensure()
+            if method == "ask":
+                client, kwargs = self._client_for_question(kwargs)
+            else:
+                client = self._ensure()
             try:
                 return getattr(client, method)(*args, **kwargs)
             except (ThalovantRuntimeError, ThalovantNoReplyError):
@@ -424,6 +439,68 @@ class HubSession:
                 # No hub deduplication contract exists for Ask or Emit.
                 # A lost response cannot prove the command was not accepted.
                 raise
+
+    def _client_for_question(self, kwargs: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+        """The client to ask on, waiting for a link that dropped to come back.
+
+        Returns it with *kwargs*, their ``timeout`` shortened by the wait.
+        """
+        timeout = kwargs.get("timeout", 12.0)
+        deadline = time.monotonic() + float(timeout)
+        wait: QuestionWait | None = None
+        while True:
+            try:
+                client = self._ensure() if wait is None else self._ensure_within(wait)
+            except ThalovantConnectionError as error:
+                if self._closed or not self._link_proven or not worth_waiting_for(error):
+                    raise
+                if wait is None:
+                    wait = QuestionWait(deadline)
+                pause = wait.next_pause()
+                if pause is None:
+                    if wait.whole:
+                        self._link_proven = False
+                    raise
+                if self._closing_now.wait(pause):
+                    raise
+                continue
+            if wait is None:
+                return client, kwargs
+            if wait.remaining() <= 0:
+                raise ThalovantConnectionError(
+                    "The hub link was not back in time; the question was not sent."
+                )
+            return client, {**kwargs, "timeout": deadline - time.monotonic()}
+
+    def _ensure_within(self, wait: QuestionWait) -> Any:
+        """:meth:`_ensure`, waited for no longer than *wait* has left.
+
+        The factory is synchronous and a handshake can take its whole timeout
+        to fail, so it runs on a helper thread. One that outlasts the question
+        finishes there: the client it makes is held for the next call.
+        """
+        done = threading.Event()
+        outcome: list[Any] = []
+
+        def attempt() -> None:
+            try:
+                outcome.append((True, self._ensure()))
+            except BaseException as error:  # noqa: BLE001 - handed to the caller
+                outcome.append((False, error))
+            finally:
+                done.set()
+
+        threading.Thread(target=attempt, name=f"{self._thread_name}-redial", daemon=True).start()
+        if not done.wait(wait.remaining()):
+            if wait.whole:
+                self._link_proven = False
+            raise ThalovantTimeoutError(
+                "The hub link was not back in time; the question was not sent."
+            )
+        ok, value = outcome[0]
+        if not ok:
+            raise value
+        return value
 
 
 class AsyncHubSession:
@@ -476,6 +553,8 @@ class AsyncHubSession:
         self.settle_seconds = settle_seconds
         self._client: Any = None
         self._closed = False
+        # As HubSession's: only a session that has had a link waits for one.
+        self._link_proven = False
         self._subscriptions: list[tuple[str, Callable[[Any], Any]]] = []
         # (event, handler, subscription, client) for every binding made.
         self._bound: list[tuple[str, Callable[[Any], Any], Any, Any]] = []
@@ -607,6 +686,7 @@ class AsyncHubSession:
                 await self._retire(client)
                 raise
             self._client = client
+            self._link_proven = True
             self._supervisor.after("up", self._clock())
             log.debug("hub link: up")
             self._set_state(True)
@@ -698,7 +778,11 @@ class AsyncHubSession:
     # -- calls ---------------------------------------------------------------
 
     async def ask(self, text: str, **kwargs: Any) -> Any:
-        """``client.ask`` on a live link, without replaying an ambiguous call."""
+        """``client.ask`` on a live link, without replaying an ambiguous call.
+
+        A question asked while a link that was up is down waits for the link
+        to come back, as :meth:`HubSession.ask` does.
+        """
         return await self._call("ask", text, **kwargs)
 
     async def emit(self, event_type: str, data: Any = None, context: Any = None) -> Any:
@@ -711,7 +795,10 @@ class AsyncHubSession:
 
     async def _call(self, method: str, *args: Any, **kwargs: Any) -> Any:
         if self._client is None or not _alive_now(self._client):
-            await self.connect()
+            if method == "ask":
+                kwargs = await self._link_for_question(kwargs)
+            else:
+                await self.connect()
         client = self._client
         try:
             return await getattr(client, method)(*args, **kwargs)
@@ -724,6 +811,48 @@ class AsyncHubSession:
                 if self._client is client:
                     await self._drop()
             raise
+
+    async def _link_for_question(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        """Connect for a question, waiting for a link that dropped to come back.
+
+        Returns the question's *kwargs*, their ``timeout`` shortened by the wait.
+        """
+        deadline = time.monotonic() + float(kwargs.get("timeout", 12.0))
+        wait: QuestionWait | None = None
+        late = "The hub link was not back in time; the question was not sent."
+        while True:
+            try:
+                if wait is None:
+                    await self.connect()
+                else:
+                    await asyncio.wait_for(self.connect(), wait.remaining())
+            except asyncio.TimeoutError:
+                if wait is not None and wait.whole:
+                    self._link_proven = False
+                raise ThalovantConnectionError(late) from None
+            except (ThalovantConnectionError, ThalovantTimeoutError) as error:
+                may_return = isinstance(error, ThalovantTimeoutError) or worth_waiting_for(error)
+                if self._closed or not self._link_proven or not may_return:
+                    raise
+                if wait is None:
+                    wait = QuestionWait(deadline)
+                pause = wait.next_pause()
+                if pause is None:
+                    if wait.whole:
+                        self._link_proven = False
+                    raise
+                until = time.monotonic() + pause
+                # Sliced, so that a close() ends the wait.
+                while not self._closed and time.monotonic() < until:  # noqa: ASYNC110
+                    await asyncio.sleep(min(0.05, max(0.0, until - time.monotonic())))
+                if self._closed:
+                    raise
+                continue
+            if wait is None:
+                return kwargs
+            if wait.remaining() <= 0:
+                raise ThalovantConnectionError(late)
+            return {**kwargs, "timeout": deadline - time.monotonic()}
 
 
 def _alive_now(client: Any) -> bool:

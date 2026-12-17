@@ -12,6 +12,10 @@ so a later connect waits for that work within its own deadline. Explicit close
 uses a caller deadline; `wait_closed()` observes retained cleanup after timeout.
 
 As of 0.5.11, failed HTTP cleanup retains the original session and affinity cookie.
+`ask()` waits for a link that was up and dropped: up to six seconds, never past
+its `timeout`, then it sends the question. A question that may have reached the
+hub is never sent again. See `thalovant._question`.
+
 `close()` and `wait_closed()` report the failure, and reconnect is blocked until
 an explicit `close()` retry on the same client obtains a positive disconnect
 acknowledgment. From 0.5.12, the upstream `/disconnect` reply

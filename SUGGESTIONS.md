@@ -37,3 +37,9 @@
 - **Problem:** the `chat-apps` capability has no conformance vectors, so each port's parsing (unknown values, required members, `fields`) is checked only by its own tests.
 - **Proposal:** add `contracts/conformance/chat-apps-vectors.json` (payload in, model or refusal out) and have each consumer run it.
 - **Impact:** medium: makes drift between the five implementations visible in CI.
+
+## Deduplicate questions by `request_id` on the hub
+
+- Problem: a question written to a connection that dies before the reply is lost, because resending it could run a skill twice (`AsyncThalovantClient._ask_reserved` stops at `published`).
+- Proposal: the hub remembers `(client key, request_id)` for a minute, drops a second copy and routes the first copy's reply to the connection the second arrived on. SDKs could then resend once, safely.
+- Impact: covers the half-open Wi-Fi case, the largest one left. Needs hivemind-core work and a capability flag so SDKs only resend to hubs that do this.
