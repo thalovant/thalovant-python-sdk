@@ -68,3 +68,20 @@ Models in `src/thalovant/intercom.py`; guide `docs/guides/intercom.md`. Announce
 `announce` uses a request timeout of at least 25 s (`INTERCOM_ANNOUNCE_MIN_TIMEOUT`). Idempotency: one fresh `uuid4` key per announcement; the same key replays the stored result and never re-sends (a replayed `failed` stays `failed`); after a 502 read `ThalovantHubUnreachableError.announcement_id`. Ids (hub, client, announcement) that are `.`, `..`, empty or hold `/ ? #`, a backslash or a control character are refused before any request.
 
 **Managed hub recovery.** By default, `ask()` waits 12 seconds. If a managed hub confirms it queued this question during recovery, the client allows up to 45 extra seconds once, without resending. A silent hub gets no extra time. Set `timeout` for a fixed deadline.
+
+**What a send that waits for no answer says.** `emit`, `reply`, `send_utterance`, `send_action`, `send_code`, `propagate`, `escalate`, `broadcast` (and `thalovant emit`, `thalovant utter`, which print `sent`):
+
+| Fact | Value |
+| :--- | :--- |
+| Returning means | the frame is written and the hub holds the session |
+| Returning does not mean | the hub acted on it; a later drop, denial or refusal is not seen |
+| Hub refused this client's key | `ThalovantClientKeyRejectedError` (`key_folder`, `other_key_folder`) |
+| Hub refused the credentials otherwise | `ThalovantHubRefusedError` |
+| Link closed otherwise before the hub confirmed | `ThalovantConnectionError` |
+| Session known to be held | KK handshake; a frame from the hub under the session's keys; link still up 750 ms after the handshake (`REFUSAL_SETTLE_MS`); HTTPS polling (each request answered) |
+| Added wait | up to 750 ms from the handshake, only on a WebSocket link just opened with XX and still silent; 0 otherwise |
+| Cannot tell | MQTT, a custom `transport=` |
+| CLI | exit 1 and the error on stderr; `--json`: `{"sent": true}` or `{"sent": false, "error": "<class>", "message": "..."}` |
+| Code | `AsyncThalovantClient._publish` (`src/thalovant/client.py`), `AsyncHiveMindTransport.settle` and `.refusal` (`src/thalovant/_hive.py`), `_print_sent` (`src/thalovant/cli.py`) |
+| Tests | `tests/test_sent_means_the_hub_has_it.py` |
+| Porting brief | `docs/sent-means-accepted-porting.md` |

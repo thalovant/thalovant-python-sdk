@@ -1,5 +1,17 @@
 # Maintenance Report
 
+## 2026-12-24: `emit` and `utter` said `sent` on a link the hub had refused
+
+Changed: `src/thalovant/_hive.py` (`AsyncHiveMindTransport`: `accepted`, `settle`, `refusal`, `_begin_settling`; the carriers say whether each request is answered), `_link.py` (`Link.settle`, `Link.refusal`), `client.py` (`AsyncThalovantClient._publish`, used by `emit` and every other fire-and-forget send; `_with_reconnect` raises a refusal as itself), `cli.py` (`_print_sent`; `--json emit` and `--json utter` print JSON on success and on failure), `tests/fake_hub.py` (a hub that reads the client's frames and then refuses its key), `contracts/sdk-parity.json` (reference digest, `runtime` capability), `CHANGELOG.md`, `FAQ.md`, `QUICK_FACTS.md`, `AUDIT.md`, `SUGGESTIONS.md`, `docs/cli.md`, `docs/reference/client.md`, `docs/api-reference.md`, `docs/sent-means-accepted-porting.md` (new).
+
+Cause: after an XX handshake the client is ready when it has written its last message; the hub's verdict on the client's key comes after, as silence or a close. A send wrote its frame and returned before the close arrived. Full account in `AUDIT.md`.
+
+The parity reference moves from `3d1da709c8ed` to `ad3d4390e490`. Every consumer records the new digest; the `runtime` capability now states the rule, so each SDK with a runtime client checks its own sends (`docs/sent-means-accepted-porting.md`). No version change in this pull request: the release workflow sets it on merge.
+
+Verification: `tests/test_sent_means_the_hub_has_it.py` (39 tests; 36 fail without the change), full `python -m pytest -q` on Python 3.12 (1989 passed, 1 skipped), `ruff check src tests scripts`, `mypy`, `scripts/check-sdk-parity.py`. Latency against the in-process hub, median of 15: first send on a link just opened with XX 0.1 ms before and 751 ms now; on a paired link and on an established link 0.1 ms before and now. Not tried against a real hub: the refusal is reproduced with a local fake only.
+
+Transparency Report: AI model Claude Fable 5.2 (Claude Code). Actions: reproduced the fault with a local fake hub, found the cause, wrote the failing tests, the change, the measurements and these notes, and read the other SDKs for the same fault. Oversight: none by a person yet; the pull request is open for review and was not merged by the agent.
+
 ## 2026-12-17: a redial that hangs blocks neither questions nor close()
 
 Changed: `src/thalovant/session.py` (`HubSession`: the dial runs on its own thread, single-flight, and `_lock` is no longer held across it; `AsyncHubSession`: single-flight dial task, `close()` cancels it; `OriginPreference.close()` does not wait for a dial), `contracts/sdk-parity.json` (reference digest), `tests/test_session.py` (a test double gained `acquire`/`release`). Cause: `HubSession._ensure` held `_lock` across `connect()`, and `AsyncHubSession.connect` held its guard, so a question that gave up on a redial left the lock held.

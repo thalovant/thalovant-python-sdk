@@ -59,7 +59,8 @@ from .context import request_context
 from .conversation import AsyncThalovantConversation, ThalovantConversation
 from .errors import (
     ThalovantConnectionError,
-    ThalovantHubRefusedError,  # noqa: F401 - thalovant.client has always offered it
+    ThalovantHubKeyChangedError,
+    ThalovantHubRefusedError,
     ThalovantNoReplyError,
     ThalovantRuntimeError,
     ThalovantTimeoutError,
@@ -1453,10 +1454,36 @@ class AsyncThalovantClient:
         data: dict[str, Any] | None = None,
         context: dict[str, Any] | None = None,
     ) -> Any:
-        """Emit a raw OVOS/HiveMind bus event."""
+        """Emit a raw OVOS/HiveMind bus event, without waiting for an answer to it.
+
+        Returning means two things: the event was written to the link in
+        full, and the hub holds the session it was written on. The second is
+        not a given on a link opened a moment ago -- after an XX handshake
+        (the first connection with a key, or a key the hub has not pinned)
+        the hub's refusal arrives only as a close, after this side is done.
+        So on a WebSocket whose hub has not answered under the session's keys
+        yet, this waits for the close or for the 750 ms in which a close is
+        still a refusal (``REFUSAL_SETTLE_MS``, counted from the end of the
+        handshake). A link past that, one the hub has spoken on, one opened
+        with KK, and HTTPS polling, where each send is answered, add no wait.
+
+        Raises :class:`ThalovantClientKeyRejectedError` when the hub refused
+        this client's key, :class:`ThalovantHubRefusedError` for any other
+        refusal of the credentials, and :class:`ThalovantConnectionError` when
+        the link ended otherwise before the hub confirmed the session; the
+        event did not reach the hub's bus in the first two cases and may not
+        have in the third. It is never written a second time.
+
+        What returning cannot say: what the hub did with the event. One it
+        drops or denies afterwards, a link that dies with the bytes still on
+        the way, and a refusal later than the window all look like success
+        here; use :meth:`ask` when an answer matters. Over MQTT and with a
+        ``transport=`` of the caller's there is no close to read, and
+        returning only means the event was written.
+        """
         self._enter()
         if event_type != EVENT_RECOGNIZER_LOOP_UTTERANCE:
-            return await self._with_reconnect(
+            return await self._publish(
                 lambda: self._link.emit_event(
                     event_type, data or {}, self._context_with_identity_metadata(context)
                 )
@@ -1482,7 +1509,7 @@ class AsyncThalovantClient:
                 event_type, data or {}, self._context_with_identity_metadata(context)
             )
 
-        return await self._with_reconnect(publish)
+        return await self._publish(publish)
 
     async def reply(
         self,
@@ -1552,7 +1579,7 @@ class AsyncThalovantClient:
         if not event_type or not event_type.strip():
             raise ValueError("A hive frame needs a non-empty event type.")
         self._enter()
-        return await self._with_reconnect(
+        return await self._publish(
             lambda: self._link.send_hive_frame(
                 kind, event_type.strip(), data or {}, self._context_with_identity_metadata(context)
             )
@@ -1567,7 +1594,10 @@ class AsyncThalovantClient:
         session_id: str | None = None,
         request_id: str | None = None,
     ) -> Any:
-        """Emit a text utterance without waiting for a spoken reply."""
+        """Emit a text utterance without waiting for a spoken reply.
+
+        Returning means what :meth:`AsyncThalovantClient.emit` returning means.
+        """
         prompt = text.strip()
         if not prompt:
             raise ValueError("send_utterance() requires a non-empty text prompt.")
@@ -2344,7 +2374,46 @@ class AsyncThalovantClient:
                 # Publication can succeed remotely even if its local write
                 # reports a failure. Reconnect only before invoking it.
                 return await operation()
+        if isinstance(last_error, (ThalovantHubRefusedError, ThalovantHubKeyChangedError)):
+            # The hub's verdict on the credentials, or on its own key: said as
+            # it is, with what to do about it, not as a transport failure.
+            raise last_error
         raise ThalovantConnectionError("HiveMind transport failed before publication.") from last_error
+
+    async def _publish(self, operation: Callable[[], Awaitable[Any]]) -> Any:
+        """Connect, write one fire-and-forget frame, and wait for the hub to hold the session.
+
+        ``connect()`` returns once this side has finished the handshake. After
+        XX that is before the hub has judged the key and the password it was
+        shown last, and its refusal is a close that reaches this side after
+        the frame is already on the wire: nothing was sent that the hub read.
+        So the write is followed by :meth:`Link.settle`, which returns at once
+        on a link the hub is known to hold and otherwise waits for the hub's
+        close or the end of the refusal window. The frame goes out first, so
+        on a hub that accepts it is not delayed.
+
+        A link the caller closes meanwhile ends the wait without an error:
+        that is not the hub's answer.
+        """
+        closes = self._caller_closes
+        try:
+            result = await self._with_reconnect(operation)
+        except (ThalovantHubRefusedError, ThalovantHubKeyChangedError):
+            raise
+        except ThalovantConnectionError:
+            # The close that refuses the session can land between the
+            # handshake and the write: the same verdict, not "not connected".
+            refusal = self._link.refusal()
+            if refusal is None:
+                raise
+            raise refusal from None
+        try:
+            await self._link.settle()
+        except ThalovantConnectionError:
+            if self._closing or self._caller_closes != closes:
+                return result
+            raise
+        return result
 
     async def _raise_if_transport_stopped(self, timeout: float | None = None) -> None:
         state = await self._link.probe(timeout)
@@ -2884,7 +2953,12 @@ class ThalovantClient:
         data: dict[str, Any] | None = None,
         context: dict[str, Any] | None = None,
     ) -> Any:
-        """Emit a raw OVOS/HiveMind bus event through the data plane."""
+        """Emit a raw OVOS/HiveMind bus event through the data plane.
+
+        Returns once the event is written and the hub holds the session, and
+        raises when the hub refused it; what that covers and what it cannot
+        is in :meth:`AsyncThalovantClient.emit`.
+        """
         return self._run(self._core.emit(event_type, data, context))
 
     def reply(
@@ -2915,7 +2989,10 @@ class ThalovantClient:
         session_id: str | None = None,
         request_id: str | None = None,
     ) -> Any:
-        """Emit a text utterance without waiting for a spoken reply."""
+        """Emit a text utterance without waiting for a spoken reply.
+
+        Returning means what :meth:`AsyncThalovantClient.emit` returning means.
+        """
         return self._run(
             self._core.send_utterance(
                 text, lang=lang, context=context, session_id=session_id, request_id=request_id

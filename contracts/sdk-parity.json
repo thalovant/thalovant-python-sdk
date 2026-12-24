@@ -831,7 +831,7 @@
       ]
     },
     "runtime": {
-      "description": "Runtime messages, correlation, lifecycle, Noise and inventory queries within each supported transport tier. A question (ask) asked while a link that was up is down, or whose link goes before the first byte of it is written, waits up to 6 s for the link (never past the caller's timeout) and is then sent; once any of it may have been written it is never sent again, a hub never reached is not waited for, and after one wait has run out the next question fails at once until a link is up again. For a managed ask with an implicit timeout, allow one extra 45 s only for thalovant.runtime.waiting with a matching request ID and context.thalovant_interim true before the reply. Never repeat the send or treat progress as speech. Explicit caller budgets and cancellation remain authoritative.",
+      "description": "Runtime messages, correlation, lifecycle, Noise and inventory queries within each supported transport tier. A question (ask) asked while a link that was up is down, or whose link goes before the first byte of it is written, waits up to 6 s for the link (never past the caller's timeout) and is then sent; once any of it may have been written it is never sent again, a hub never reached is not waited for, and after one wait has run out the next question fails at once until a link is up again. For a managed ask with an implicit timeout, allow one extra 45 s only for thalovant.runtime.waiting with a matching request ID and context.thalovant_interim true before the reply. Never repeat the send or treat progress as speech. Explicit caller budgets and cancellation remain authoritative. A send that waits for no answer (emit, reply, send_utterance, send_action, send_code, and the mesh sends propagate, escalate and broadcast) reports success only once the frame is written and the hub is known to hold the session. On a WebSocket that is known when the handshake was KK, when the hub has sent a frame that decrypts under the session's keys, or when the link is still up 750 ms after the handshake (the link-keeping settle window); until then the send, already written, waits for the first of those or the close. A close inside the window is raised from the send as the link-keeping verdict (client_key_rejected after XX, refused otherwise, a plain connection error for a close that is not a refusal), and so is a refusal found while connecting, never wrapped in a transport failure; the frame is never written again. Over HTTPS polling every request is answered, so nothing is waited for; over MQTT no refusal can be seen. A link the caller closes during the wait ends it without an error.",
       "files": [
         "src/thalovant/__init__.py",
         "src/thalovant/_aiohttp.py",
@@ -886,7 +886,8 @@
       },
       "tests": [
         "tests/test_public_conformance.py",
-        "tests/test_ask_windows.py"
+        "tests/test_ask_windows.py",
+        "tests/test_sent_means_the_hub_has_it.py"
       ],
       "vectors": [
         "reply-claim-vectors.json"
@@ -973,9 +974,9 @@
     "files": {
       "src/thalovant/__init__.py": "8826cb05dc286317defc61718fd820b1bdce92d7a881a85cc642b920bd5d0492",
       "src/thalovant/_aiohttp.py": "93ed34f126f21b53471c1938d2ef3961ae6077623d2387b7a924f349671953b6",
-      "src/thalovant/_hive.py": "ba0edf07308285d22fb46675bef3b75e0b30529948ff33e8c04e91393ff71d7d",
+      "src/thalovant/_hive.py": "16f1a56607d6fd732facb3bf146b568c6e9a550f9a056c292b954a4fbc0e34df",
       "src/thalovant/_language.py": "9db4ccbb14fcfce375ad8c1d4748d5b2fa49457a70e6fdfcafea417579ad0667",
-      "src/thalovant/_link.py": "1b483dfca852f73d1e1797cfc6f82bc9596952f2efe6dd865377026fbc902470",
+      "src/thalovant/_link.py": "8be9e7283a98de850faf019698072e8698fe3ab02bfd018348f13e82a22965e4",
       "src/thalovant/_loop.py": "88ad7c593f4bb548a74fcf09dcc2fc6ded4afdcfd0f61de5166a61bd885cfbbc",
       "src/thalovant/_loopback.py": "2399815a0844f6ef24a1ba3b978a65e581945ac61b64f561be59cd0e7bd185e3",
       "src/thalovant/_noise.py": "5a13e3309f84d6761218d46f0ddddaeff9436bd7030c98f36e74eb31e6efbbf6",
@@ -985,8 +986,8 @@
       "src/thalovant/_yaml.py": "14741e3d6aca4d2007eeff8f1d6f1816a38120f5728e8d1db728b493636dc0ff",
       "src/thalovant/agent.py": "1df7b0b39275054aa9c579bdac4e63a92cba3a6c6db80293b5117649060927b8",
       "src/thalovant/chat_apps.py": "64d0f88cfb0558fb582e5cdd52ef72c23a2e491df3f0407f05fb009a4cb8951b",
-      "src/thalovant/cli.py": "179e0f7022bbc249167fa3d2e4711fdb1dd05eb900ca2f6e4c729040628e7e37",
-      "src/thalovant/client.py": "7c47a0d8437f30a9cf137aaf90827846bbf3822dfde07db7849c6deddb98febe",
+      "src/thalovant/cli.py": "dfe6838c71bc2042af49d77f9954be1423d34b6b3c777ff27054465ac4b5c584",
+      "src/thalovant/client.py": "a7a7ccff7a8f55f44d4d00962fec68de46b91f6f78451a1a63adf736996ef716",
       "src/thalovant/context.py": "5c6fd2ee632d3750f2a096581e0b40e9dffd63bf28f959248862279fd5db82ae",
       "src/thalovant/control.py": "279098d2e8e5c335abf7ded068026c541172c5ffff2b7488430dc0cc2bc9caeb",
       "src/thalovant/conversation.py": "251a1df57a55807df0ffb60f1919cf2e564d5d67d5650bb3a50161f2262529e6",
@@ -1062,7 +1063,8 @@
     "e1c20e173380b840e8f581b8d0e0abe001587e657086021020889de30d8edb5f",
     "1d789d9a59eaa6ab00e820e34ffaf8099d5f4376db46d113998e88fb7dba8f03",
     "74308d18b1bf2cec7f93133325c62b5076f53ddbc8c16c00f1d332d7ec34879d",
-    "3518b4993cd90d5e37c54bced7ac4e817c0da2f816111dbabd1633d050d24a4f"
+    "3518b4993cd90d5e37c54bced7ac4e817c0da2f816111dbabd1633d050d24a4f",
+    "3d1da709c8ed4b3bf79e808df8031e3def8ce26675e05f30e0f8c63571fbdd24"
   ],
   "schema_version": 1
 }

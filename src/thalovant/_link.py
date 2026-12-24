@@ -45,6 +45,8 @@ class Link(Protocol):
     async def disconnect(self) -> None: ...
     async def retire(self) -> None: ...
     async def probe(self, timeout: float | None) -> bool | None: ...
+    async def settle(self) -> None: ...
+    def refusal(self) -> BaseException | None: ...
     def stopped(self) -> asyncio.Event | None: ...
     def last_error(self) -> BaseException | None: ...
     def connection_info(self) -> ThalovantConnectionInfo: ...
@@ -80,6 +82,14 @@ class NativeLink:
 
     async def probe(self, timeout: float | None) -> bool | None:
         return self.transport.is_connected()
+
+    async def settle(self) -> None:
+        """Wait until the hub is known to hold the session; raise if it ended first."""
+        await self.transport.settle()
+
+    def refusal(self) -> BaseException | None:
+        """The hub's refusal of the last session, when that is how it ended."""
+        return self.transport.refusal()
 
     def stopped(self) -> asyncio.Event | None:
         return self.transport.stopped
@@ -187,6 +197,13 @@ class SyncLink:
             return bool(await wait_future(probe, timeout))
         except asyncio.TimeoutError:
             return None
+
+    async def settle(self) -> None:
+        """Nothing to wait for: a synchronous transport reports no close to tell a refusal by."""
+
+    def refusal(self) -> BaseException | None:
+        """Never known here; see :meth:`settle`."""
+        return None
 
     def stopped(self) -> asyncio.Event | None:
         return None

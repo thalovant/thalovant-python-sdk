@@ -98,6 +98,16 @@ class FakeHub:
         #: Send one encrypted frame before that close: a hub that has spoken
         #: has accepted the client's key, so the close is a drop.
         self.close_after_handshake_speaks = False
+        #: The code the hub closes with when a client's key contradicts the
+        #: pin: None sends no status, 1008 is what hivemind-core 5.3 sends.
+        self.key_refusal_code: int | None = None
+        #: How many frames the hub still reads, and drops, between that abort
+        #: and its close reaching the client. From far away a client's
+        #: encrypted HELLO and its first message are on the wire before the
+        #: close arrives; on a loopback socket the close would win the race.
+        self.key_refusal_reads = 0
+        #: The frames it read and dropped that way.
+        self.dropped_after_refusal = 0
         #: Answer the WebSocket upgrade with this HTTP status instead.
         self.upgrade_status: int | None = None
         self.overloaded = False
@@ -260,7 +270,7 @@ class FakeHub:
         client_key = noise.remote_static
         assert client_key is not None
         if record.pinned_key is not None and client_key != record.pinned_key:
-            await close_without_status(ws)
+            await self._refuse_key(ws)
             return None
         record.pinned_key = client_key
 
@@ -284,6 +294,23 @@ class FakeHub:
                 await ws.close(code=self.close_after_handshake_code)
             return None
         return Session(ws, noise, pattern, suite, client_hello["payload"], useragent)
+
+    async def _refuse_key(self, ws: web.WebSocketResponse) -> None:
+        """Abort on a client key that contradicts the pin, as the client sees it from far away."""
+        for _ in range(self.key_refusal_reads):
+            try:
+                message = await asyncio.wait_for(ws.receive(), 5)
+            except asyncio.TimeoutError:
+                break
+            if message.type is not aiohttp.WSMsgType.BINARY:
+                break
+            self.dropped_after_refusal += 1  # "decode failed": nothing reaches the bus
+        if self.key_refusal_code is None:
+            await close_without_status(ws)
+        else:
+            await ws.close(
+                code=self.key_refusal_code, message=b"client Noise static key contradicts the pinned key"
+            )
 
     async def _read_shake(self, ws: web.WebSocketResponse) -> dict[str, Any] | None:
         message = await ws.receive()

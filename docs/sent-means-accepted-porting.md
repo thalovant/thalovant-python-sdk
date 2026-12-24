@@ -1,0 +1,134 @@
+# Porting: a send that returns means the hub holds the session
+
+Caveats first:
+
+- This costs up to 750 ms on the first send over a WebSocket link just opened
+  with XX, when the hub stays silent. Nothing else is slower.
+- It proves the hub kept the connection, not that it acted on the message. A
+  hub can take an event and drop or deny it without a word.
+- A refusal that arrives later than 750 ms after the handshake is not seen.
+- A transport with no close to read (MQTT, a caller's own transport) can tell
+  nothing more than before.
+
+## What went wrong
+
+A person ran `thalovant emit` with an identity file copied without its key
+folder. The SDK made a new Noise key and opened the link with XX. The hub had
+another key pinned for that client, logged `client Noise static key
+contradicts the pinned key`, and closed the connection. The command printed
+`sent` and exited 0. The event never reached the hub's bus.
+
+The cause is in the handshake, so every SDK that speaks protocol v3 should
+check itself:
+
+1. In `XXpsk2` the client's static key travels in the **last** handshake
+   message. The client writes it, has its transport keys, and is ready to
+   send. Nothing comes back: a hub that accepts says nothing, and a hub that
+   refuses closes (1008, or with no status).
+2. So "handshake complete" on the client after XX means "I wrote my last
+   message", not "the hub accepted me".
+3. A fire-and-forget send writes one frame and waits for no answer. If it
+   returns as soon as the frame is written, the hub's close arrives after the
+   call has returned, and nothing reads it. On loopback the close usually
+   arrives first and the write fails, which hides the hole in tests. On a real
+   network it loses the race.
+
+`KKpsk0` does not have this hole. The hub can only write its handshake answer
+with the client's pinned key and the shared secret, so reading that answer is
+the hub's acceptance.
+
+A question (`ask`) does not have it either: it waits for an answer, so a
+closed link ends it with an error.
+
+## The rule
+
+A fire-and-forget send (`emit`, `send_utterance`, `reply`, `send_action`,
+`send_code`, `propagate`, `escalate`, `broadcast`, and any tool or command
+that reports success for one) returns normally only when both are true:
+
+- the frame was written to a live link, and
+- the hub is known to hold the session.
+
+The hub is known to hold the session when one of these has happened on the
+current connection:
+
+| Signal | Why it proves acceptance |
+| :--- | :--- |
+| The handshake was KK | the hub answered with the pinned key |
+| A frame from the hub decrypted under the session's keys | only an accepted session has them on the hub side |
+| The link is still open `REFUSAL_SETTLE_MS` (750 ms) after the handshake | the link-keeping contract: a refusal comes inside that window |
+| The carrier answers each request (HTTPS polling) | the send itself was answered, or failed |
+
+Write the frame first, then wait for whichever comes first: one of the signals
+above, or the link closing. Do not delay the frame, and do not sleep for a
+fixed time: the wait ends on the signal. On a link that already has a signal
+there is no wait at all.
+
+Do not write the frame a second time when the link closes during the wait.
+The hub may have taken the first one.
+
+## What to raise
+
+Classify the close exactly as the link-keeping contract already does
+(`contracts/conformance/link-keeping-vectors.json`): a close with code 1000,
+1005 or 1008, during the handshake or within `REFUSAL_SETTLE_MS` after it,
+before any authenticated hub frame, is a refusal.
+
+| The link closed | Raise |
+| :--- | :--- |
+| as a refusal, after an XX handshake | the client-key-rejected error, with the key folder in use and the other candidate folder (Python: `ThalovantClientKeyRejectedError`) |
+| as a refusal, otherwise | the hub-refused error (Python: `ThalovantHubRefusedError`) |
+| any other way before a signal (1006, 1011, a reset) | the connection error (Python: `ThalovantConnectionError`) |
+| because the caller closed the client during the wait | nothing: the frame was written, the caller ended it |
+
+Two older paths gave an untyped error for the same refusal, and belong to the
+same fix:
+
+- The close wins the race and the write fails ("not connected"). Look at why
+  the link stopped before raising the generic error.
+- `connect()` saw the refusal and the send wrapped it in a generic "failed
+  before publication" error. Raise the refusal itself.
+
+A command or tool that prints success prints it only after the send returned.
+On failure it exits non-zero (or returns a tool error) and its machine-readable
+output says so: Python's CLI prints `{"sent": false, "error": "<class>",
+"message": "..."}` with `--json`.
+
+## Where to put the wait
+
+Python waits in the send, after the write (`AsyncThalovantClient._publish` in
+`src/thalovant/client.py`, `AsyncHiveMindTransport.settle` and `.refusal` in
+`src/thalovant/_hive.py`). `connect()`, `ask()` and reconnection keep their
+timing.
+
+Waiting in `connect()` instead is also correct, and simpler: every caller then
+gets an accepted link. It makes every connect over XX 750 ms slower, questions
+included, so skip the wait there for KK and for a carrier that answers each
+request.
+
+## How to test it
+
+A fake hub that closes at once is not enough: the close arrives before the
+client writes, the write fails, and the test passes on unfixed code for the
+wrong reason. The fake must refuse the way a real network shows it:
+
+1. Complete the XX handshake as the responder.
+2. Read the client's next frames (the HELLO and the event) **without
+   answering**.
+3. Then close, with 1008 and with no status (two cases).
+
+Python's fake is `FakeHub.key_refusal_code` and `key_refusal_reads` in
+`tests/fake_hub.py`. The tests are `tests/test_sent_means_the_hub_has_it.py`.
+The ones to carry over:
+
+- every fire-and-forget send on a refused link raises the client-key-rejected
+  error (hub reads two frames, then closes; with 1008 and with no status);
+- the same when the hub closes before the write;
+- a non-refusal close in the window raises the connection error, not a
+  refusal;
+- the first send on a silent XX link returns after the window, and the hub has
+  the frame;
+- a paired (KK) link and a link the hub has already spoken on do not wait;
+- closing the client during the wait ends it without an error;
+- a command or tool that reports success reports failure instead, in text and
+  in its machine-readable form.

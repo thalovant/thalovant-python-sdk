@@ -74,6 +74,12 @@ Common methods:
 - `emit(event_type, data=None, context=None)`
 - `intents(languages=None, timeout=5.0, describe=True, fallback=True) -> HubIntentInventory`
 
+`emit`, `reply`, `send_utterance`, `send_action`, `send_code`, `propagate`,
+`escalate` and `broadcast` wait for no answer. They return once the message is
+written and the hub holds the session, and raise `ThalovantClientKeyRejectedError`
+or `ThalovantHubRefusedError` when the hub refused it. They do not say what the
+hub did with the message. See [Client](reference/client.md).
+
 `ask()` takes three hints a hub reads, merged into `context` by
 `request_context()`: `stt_lang`, the language a recogniser decided on, which
 ovos-core reads before `request_lang` and `detected_lang`; `pipeline`, the

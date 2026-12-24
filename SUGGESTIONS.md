@@ -1,5 +1,23 @@
 # Suggestions: thalovant (Python SDK)
 
+## `connect()`, `health` and `doctor` should not call a refused link connected
+
+- **Problem:** after an XX handshake `connect()` returns before the hub has judged the client's key (`AsyncHiveMindTransport._attempt`, `src/thalovant/_hive.py`). Sends now wait for the verdict; `connect()`, `healthcheck()` and `doctor()` do not. Against a hub that refuses the key, `thalovant doctor` prints `connect: ok - connected and handshake completed` and exits 0, and `thalovant health` prints `ok` when the close has not arrived yet. `ask()` fails, but with the generic "transport stopped" text instead of `ThalovantClientKeyRejectedError`.
+- **Proposal:** have `doctor()` and the CLI `health` call `Link.settle()` after `connect()` and report the refusal by name; raise `Link.refusal()` from `ask()` when the link stopped under it. Leave plain `connect()` alone, or add `connect(confirmed=True)`, because waiting in every connect makes each first-contact question 750 ms slower.
+- **Impact:** low effort (the signal exists since this change). `doctor` is what a person runs when something is wrong, so a wrong `ok` there costs the most. Adds up to 750 ms to `doctor` and `health` on a link opened with XX.
+
+## An acceptance frame from the hub
+
+- **Problem:** a hub that accepts an XX handshake says nothing, so a client can only wait out 750 ms of silence, and a refusal is a bare close that proxies can strip of its code. Every SDK has to infer both.
+- **Proposal:** propose to hivemind-core that the hub sends one authenticated frame as soon as it has accepted the handshake, and a refusal frame with a reason before it closes. The SDKs already treat any authenticated hub frame as acceptance, so the first half needs no client change.
+- **Impact:** removes the 750 ms wait on first contact and the guessing. Needs an upstream change and a hub release; old hubs keep the window.
+
+## Shared cases for a send on a refused link
+
+- **Problem:** the `runtime` capability now says a fire-and-forget send must not return on a refused link, but only Python's own tests check it. `contracts/conformance/link-keeping-vectors.json` classifies closes; it has no case for "a frame was written, then the hub closed".
+- **Proposal:** add cases to the link-keeping vectors as `{handshake, hub_frames_before_close, close_code, ms_after_handshake, expect: returned | client_key_rejected | hub_refused | connection_error}`, and have each SDK run them against its fake hub.
+- **Impact:** medium. One more file for every consumer, and each needs a fake hub that reads before it closes (`docs/sent-means-accepted-porting.md`).
+
 ## Shared intercom vectors
 
 - **Problem:** the `intercom` capability has no conformance vectors; each SDK proves it with its own loopback tests, so the text rule (NFC, 1-280, `<` `>`, control/bidi/format characters, lone surrogates), the do-not-disturb rule (valid IANA zone, `start != end`) and the problem-code to error-kind mapping can drift between five implementations that each use a different Unicode and timezone database.

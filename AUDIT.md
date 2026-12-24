@@ -4,6 +4,25 @@ Known issues, technical debt and security findings for `thalovant` (the Python S
 
 Test run behind this file: `python -m pytest -q` on Python 3.12, 1828 passed, 1 skipped (branch `feature/intercom-v1`, final-API round, 2026-11-11). `ruff`, `mypy` and `scripts/check-sdk-parity.py` also pass. (The 0.11.0 round before it: 1621 passed, 1 skipped.)
 
+## 2026-12-24: fixed: `thalovant emit` and `utter` printed `sent` on a link the hub refused
+
+Test run behind this entry: `python -m pytest -q` on Python 3.12, 1989 passed, 1 skipped. `ruff check src tests scripts`, `mypy` (strict) and `scripts/check-sdk-parity.py` pass. No real hub was contacted: the refusal is reproduced with `FakeHub.key_refusal_code` and `key_refusal_reads` (`tests/fake_hub.py`), which make the in-process hub read the client's frames and then close, as hivemind-core 5.3.17a1 does when a client's Noise key contradicts the pinned one.
+
+- Cause: `NoiseClientProtocol._receive` (`src/thalovant/_noise_runtime.py`) is ready as soon as it has written the third XX message, and `AsyncHiveMindTransport._attempt` (`src/thalovant/_hive.py`) reports the link up at that point. The hub judges the client's key only after reading that message, and answers with silence or a close. `AsyncThalovantClient.emit` (`src/thalovant/client.py`) wrote its frame and returned; `_cmd_emit` and `_cmd_utter` (`src/thalovant/cli.py`) printed `sent`; the close arrived later and nothing read it.
+- Fix: `AsyncThalovantClient._publish` writes the frame, then `AsyncHiveMindTransport.settle` waits until the hub is known to hold the session (KK handshake, a frame from the hub, the link still up `REFUSAL_SETTLE_MS` after the handshake, or a carrier that answers each request) or the link closes. A refusal is raised as `ThalovantClientKeyRejectedError` or `ThalovantHubRefusedError`, any other close as `ThalovantConnectionError`.
+- Tests: `tests/test_sent_means_the_hub_has_it.py` (39). Without the change 36 fail; the three that pass are the happy path printing `sent`.
+
+Still open after this change, each shown by a run against the same fake hub:
+
+- **`thalovant doctor` says `ok` on a refused link.** `connect: ok - connected and handshake completed`, exit 0, whether the hub closes before or after the client's next frame. `AsyncThalovantClient.doctor` (`src/thalovant/client.py`) calls `connect()`, which has the hole described above. Not changed here; see `SUGGESTIONS.md`.
+- **`thalovant health` says `ok` when the refusal has not arrived yet** (`connected=True`, exit 0), and `failed` with the generic close text when it has. Same cause.
+- **`connect()` returns normally on a WebSocket link the hub is about to refuse.** Only the sends listed above wait for the verdict.
+- **`ask()` on a refused WebSocket link raises `ThalovantConnectionError("HiveMind transport stopped: HiveMind WSS connection closed (1008).")`**, not the typed refusal. It fails, so nothing is reported as done, but the message does not name the key folder. `intents()` and `HubSession` do raise the typed error.
+- **MQTT and a custom `transport=`**: `SyncLink.settle` and `SyncLink.refusal` (`src/thalovant/_link.py`) know nothing, so a send there returns as before.
+- **A refusal later than 750 ms after the handshake** is read as an ordinary drop, by this change and by the link-keeping contract it follows.
+- **A refusal is inferred, not stated.** hivemind-core closes with 1008 for a refused key and for other policy reasons, and some proxies drop the code. Any 1000, 1005 or 1008 close in the window after XX is reported as a rejected key. That rule predates this change (`refusal_after_handshake`, `src/thalovant/_hive.py`).
+- **Cost**: the first send on a WebSocket link just opened with XX returns 750 ms after the handshake when the hub stays silent (measured 751 ms against 0.1 ms before, median of 15, in-process hub). A paired link, an established link and HTTPS polling are unchanged (0.1 ms).
+
 ## 2026-12-15: known trade-off, slashless special-scheme text loses what precedes `@`
 
 Redaction runs on every string a hub or client map holds, so plain text that starts like a slashless special-scheme URL, such as `https:meet me @ 5pm` or `file:notes@2026.txt`, is shortened (`https: 5pm`, `file:2026.txt`). A URL reader treats those values as userinfo plus host, so they are cut on purpose: leaking a password costs more than a mangled note. Raised by CodeRabbit on the Go and Rust pull requests; not changed.

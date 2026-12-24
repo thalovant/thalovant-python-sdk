@@ -23,6 +23,9 @@ from .identity import ThalovantIdentity
 API_URL_ENV = "THALOVANT_API_URL"
 API_TOKEN_ENV = "THALOVANT_API_TOKEN"
 
+#: The subcommands that send and wait for no answer; see ``_print_sent``.
+_SEND_COMMANDS = frozenset({"emit", "utter"})
+
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
@@ -40,6 +43,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 130
     except Exception as exc:  # noqa: BLE001 - the CLI prints any failure instead of a traceback
         print(f"thalovant: {exc}", file=sys.stderr)
+        if args.json and args.command in _SEND_COMMANDS:
+            # A program reading stdout is told too, whether the failure was
+            # the connection, the hub's refusal of it, or the send itself.
+            print(json.dumps(
+                {"sent": False, "error": type(exc).__name__, "message": str(exc)}, sort_keys=True
+            ))
         return 1
 
 
@@ -287,13 +296,24 @@ def _cmd_emit(client: ThalovantClient, args: argparse.Namespace) -> int:
     data = _json_object(args.data, "data")
     context = _json_object(args.context, "context")
     client.emit(args.event, data, context)
-    print("sent")
-    return 0
+    return _print_sent(args)
 
 
 def _cmd_utter(client: ThalovantClient, args: argparse.Namespace) -> int:
     client.send_utterance(args.text, lang=args.lang, session_id=args.session_id)
-    print("sent")
+    return _print_sent(args)
+
+
+def _print_sent(args: argparse.Namespace) -> int:
+    """Say that a command which waits for no answer went out.
+
+    ``sent`` means what :meth:`ThalovantClient.emit` returning means: the
+    message was written to the link and the hub holds the session. It does
+    not mean the hub acted on it. With ``--json`` it is ``{"sent": true}``;
+    a failure is ``{"sent": false, "error": <error class>, "message": <text>}``
+    on stdout, next to the message :func:`main` prints on stderr, and exit 1.
+    """
+    print(json.dumps({"sent": True}) if args.json else "sent")
     return 0
 
 

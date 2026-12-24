@@ -305,6 +305,10 @@ class AsyncHiveMindTransport:
         #: Whether that refusal came right after an XX handshake completed:
         #: the hub refusing this client's own key (see refusal_after_handshake).
         self.closed_key_rejected = False
+        #: Set once the hub is known to hold the live session, which the end
+        #: of the handshake alone does not say; see settle().
+        self.accepted = asyncio.Event()
+        self._settle_timer: asyncio.TimerHandle | None = None
 
     # -- identity of the connection -------------------------------------------
 
@@ -573,6 +577,10 @@ class AsyncHiveMindTransport:
         if self.stopped.is_set():
             stopped.set()
         self.stopped = stopped
+        accepted = asyncio.Event()
+        if self.accepted.is_set():
+            accepted.set()
+        self.accepted = accepted
         self._send_lock = None
         if previous is not None and self._own_session is not None:
             self._own_session = None  # bound to the old loop; a new one is made on demand
@@ -657,11 +665,14 @@ class AsyncHiveMindTransport:
             self._protocol.reset()
             self.closed_refused = False
             self.closed_key_rejected = False
+            self._stop_settling()
+            self.accepted.clear()
             await self._handshake(carrier, generation)
             self._check(generation)
             self._connecting = False
             self._transport_connected = True
             self._complete_handshake()
+            self._begin_settling(carrier, generation)
             self.stopped.clear()
             carrier.start()
             self._reader = asyncio.ensure_future(self._read(carrier, generation))
@@ -678,6 +689,85 @@ class AsyncHiveMindTransport:
         self.closed_refused = refused
         protocol = self._protocol
         self.closed_key_rejected = bool(refused and protocol is not None and protocol.pattern == _noise.PATTERN_XX)
+
+    def _begin_settling(self, carrier: Any, generation: int) -> None:
+        """Start the doubt a finished handshake leaves, or end it at once.
+
+        The handshake ends here when this side has written its last message.
+        Whether the hub took it is known at once in two cases: after KK, whose
+        answer the hub could only write with this client's pinned key and the
+        password, and on a carrier whose every send the hub answers (HTTPS: a
+        session it aborted is answered 401, the encrypted HELLO first). After
+        XX on a socket the hub's verdict on the key and the password this
+        side showed last is still to come, and comes only as a close: the
+        session counts as accepted when the hub sends a frame under its keys
+        (see ``_read``) or has kept the link for REFUSAL_SETTLE_MS.
+        """
+        from . import _noise
+
+        protocol = self._protocol
+        if getattr(carrier, "answers_each_send", False) or (
+            protocol is not None and protocol.pattern == _noise.PATTERN_KK
+        ):
+            self.accepted.set()
+            return
+        self._settle_timer = asyncio.get_running_loop().call_later(
+            REFUSAL_SETTLE_MS / 1000, self._accept_kept_link, generation
+        )
+
+    def _accept_kept_link(self, generation: int) -> None:
+        """The refusal window ended with the link still up: the hub kept the session."""
+        self._settle_timer = None
+        if generation == self._generation and self._transport_connected:
+            self.accepted.set()
+
+    def _stop_settling(self) -> None:
+        """Cancel the refusal window's timer; the session it was for is over or replaced."""
+        timer, self._settle_timer = self._settle_timer, None
+        if timer is not None:
+            timer.cancel()
+
+    async def settle(self) -> None:
+        """Return once the hub is known to hold the live session; raise if it ended first.
+
+        ``connect()`` returns when this side has finished the handshake, which
+        after XX is before the hub has judged it. This waits for the hub's
+        side: at once when the session is already accepted (see
+        ``_begin_settling``), else until the hub sends a frame under the
+        session's keys or the refusal window (REFUSAL_SETTLE_MS from the end
+        of the handshake) passes with the link up. A session that ends first
+        raises: :class:`ThalovantClientKeyRejectedError` or
+        :class:`ThalovantHubRefusedError` when the hub closed it the way it
+        refuses, :class:`ThalovantConnectionError` for any other end.
+        """
+        generation = self._generation
+        if self.accepted.is_set():
+            return
+        if not self.stopped.is_set():
+            accepted = asyncio.ensure_future(self.accepted.wait())
+            stopped = asyncio.ensure_future(self.stopped.wait())
+            try:
+                # The window's own timer sets ``accepted``; the timeout only
+                # keeps a session that somehow has none from waiting for ever.
+                done, _ = await asyncio.wait(
+                    (accepted, stopped), timeout=REFUSAL_SETTLE_MS / 1000, return_when=asyncio.FIRST_COMPLETED
+                )
+                if accepted in done or not done:
+                    return
+            finally:
+                accepted.cancel()
+                stopped.cancel()
+        if generation == self._generation and self.closed_refused:
+            raise refusal_after_handshake(self)
+        raise ThalovantConnectionError(
+            "The hub link closed right after the handshake, before the hub had confirmed the session."
+        )
+
+    def refusal(self) -> ThalovantHubRefusedError | None:
+        """The hub's refusal of the last session, when it ended as one before the hub accepted it."""
+        if self.stopped.is_set() and self.closed_refused and not self.accepted.is_set():
+            return refusal_after_handshake(self)
+        return None
 
     def _check(self, generation: int) -> None:
         if generation != self._generation or not self._connecting:
@@ -765,6 +855,8 @@ class AsyncHiveMindTransport:
                     continue
                 step = protocol.receive(raw)
                 authenticated = True
+                if generation == self._generation:
+                    self.accepted.set()
                 for message in step.messages:
                     self._deliver(message)
         except asyncio.CancelledError:
@@ -852,6 +944,7 @@ class AsyncHiveMindTransport:
 
     async def _disconnect(self, *, retry_failed: bool) -> None:
         self._stop_attempt()
+        self._stop_settling()
         if self._closing:
             # An existing cleanup owns the old connection; invalidate an
             # attempt waiting on it without running it twice.
@@ -1030,6 +1123,8 @@ def _consume(future: asyncio.Future[Any]) -> None:
 
 class _WSSCarrier:
     is_socket = True
+    #: A frame written to the socket gets no answer of its own.
+    answers_each_send = False
 
     def __init__(self, transport: AsyncHiveMindWSSTransport) -> None:
         self._transport = transport
@@ -1187,6 +1282,8 @@ class _HTTPCarrier:
     """Cookie-affine HTTPS carrier: admission, polling, sends, and cleanup."""
 
     is_socket = False
+    #: Every send is a request the hub answers: 401 for a session it aborted.
+    answers_each_send = True
 
     def __init__(self, transport: AsyncHiveMindHTTPTransport) -> None:
         self._transport = transport

@@ -1,0 +1,434 @@
+"""A send that waits for no answer does not succeed on a link the hub refused.
+
+Found live: ``thalovant emit`` printed ``sent`` and exited 0 while the hub's
+log said it had refused the connection. The identity file was a copy without
+its key folder, so the SDK made a new Noise key; the hub had pinned another
+one for that connection, aborted when the XX handshake showed it, and closed.
+The client had finished its side of the handshake by then, so ``connect()``
+had returned, the event was already on the wire, and the close reached a
+client that was no longer looking.
+
+The hub here is ``fake_hub.FakeHub`` with the one thing a loopback socket does
+not have, distance: it reads the frames already on their way (the encrypted
+HELLO and the event) before its close arrives. hivemind-core 5.3 closes with
+1008; older ones with no status. Both are covered.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+import pytest
+
+import thalovant.cli as cli
+from carrier_hub import HttpsHub
+from fake_hub import FakeHub, HubThread
+from thalovant import (
+    AsyncThalovantClient,
+    ThalovantClient,
+    ThalovantClientKeyRejectedError,
+    ThalovantConnectionError,
+    ThalovantHubRefusedError,
+    _hive,
+)
+
+UTTERANCE = "appelle Zoé Bérubé"
+
+Send = Callable[[AsyncThalovantClient], Awaitable[Any]]
+
+#: Every call that writes a frame and waits for nothing.
+SENDS: dict[str, Send] = {
+    "emit": lambda client: client.emit("ovos.utterance.handle", {"utterances": [UTTERANCE]}),
+    "emit an utterance": lambda client: client.emit("recognizer_loop:utterance", {"utterances": [UTTERANCE]}),
+    "send_utterance": lambda client: client.send_utterance(UTTERANCE, lang="fr-ca"),
+    "send_action": lambda client: client.send_action("oui", title="Oui"),
+    "send_code": lambda client: client.send_code("4521"),
+    "reply": lambda client: client.reply({"type": "skill.question", "context": {}}, "skill.answer", {"ok": True}),
+    "propagate": lambda client: client.propagate("mesh.note", {"from": UTTERANCE}),
+    "escalate": lambda client: client.escalate("mesh.note", {"from": UTTERANCE}),
+    "broadcast": lambda client: client.broadcast("mesh.note", {"from": UTTERANCE}),
+}
+
+
+@pytest.fixture(autouse=True)
+def config_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """No test here looks for a key outside its own folder."""
+    home = tmp_path / "xdg"
+    home.mkdir()
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home))
+    return home
+
+
+async def _hub_that_pinned_another_key(tmp_path: Path, *, code: int | None, reads: int) -> tuple[FakeHub, Any]:
+    """A hub one program has already paired with, about to meet a second key for the same identity."""
+    hub = FakeHub()
+    await hub.start()
+    identity = hub.identity(hub.register())
+    satellite = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "satellite"), auto_reconnect=False)
+    await satellite.connect(timeout=10)
+    await satellite.close()
+    hub.key_refusal_code = code
+    hub.key_refusal_reads = reads
+    return hub, identity
+
+
+def _transport(client: AsyncThalovantClient) -> Any:
+    return client._link.transport
+
+
+# -- the client -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("code", [1008, None], ids=["closed with 1008", "closed with no status"])
+@pytest.mark.parametrize("send", SENDS.values(), ids=SENDS.keys())
+def test_a_send_the_hub_refused_raises_the_refusal(tmp_path: Path, send: Send, code: int | None) -> None:
+    """The close lands after the frame is written: that used to return as if sent."""
+
+    async def exercise() -> tuple[BaseException, FakeHub]:
+        hub, identity = await _hub_that_pinned_another_key(tmp_path, code=code, reads=2)
+        client = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "tool"))
+        try:
+            with pytest.raises(ThalovantConnectionError) as caught:
+                await asyncio.wait_for(send(client), 20)
+            return caught.value, hub
+        finally:
+            await client.close()
+            await hub.stop()
+
+    error, hub = asyncio.run(exercise())
+    assert isinstance(error, ThalovantClientKeyRejectedError), repr(error)
+    assert error.key_folder == str(tmp_path / "tool")
+    assert "Re-pair, or share the key folder" in str(error)
+    # The hub read the HELLO and the frame, and neither reached its bus.
+    assert hub.dropped_after_refusal == 2
+    assert hub.sessions == []
+    # Paired once, refused once: the frame is not written a second time.
+    assert hub.attempts == 2
+
+
+@pytest.mark.parametrize("send", [SENDS["emit"], SENDS["send_utterance"]], ids=["emit", "send_utterance"])
+def test_a_close_that_lands_before_the_write_is_the_same_refusal(tmp_path: Path, send: Send) -> None:
+    """On a short path the close wins the race; that said "not connected", not why."""
+
+    async def exercise() -> BaseException:
+        hub, identity = await _hub_that_pinned_another_key(tmp_path, code=1008, reads=0)
+        client = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "tool"))
+        try:
+            with pytest.raises(ThalovantConnectionError) as caught:
+                await asyncio.wait_for(send(client), 20)
+            return caught.value
+        finally:
+            await client.close()
+            await hub.stop()
+
+    error = asyncio.run(exercise())
+    assert isinstance(error, ThalovantClientKeyRejectedError), repr(error)
+    assert "Re-pair, or share the key folder" in str(error)
+
+
+def test_the_sync_client_raises_it_too(tmp_path: Path) -> None:
+    running = HubThread()
+    try:
+        identity = running.hub.identity(running.hub.register())
+        satellite = ThalovantClient(identity, noise_state_dir=str(tmp_path / "satellite"), auto_reconnect=False)
+        satellite.connect(timeout=10)
+        satellite.close()
+        running.hub.key_refusal_code = 1008
+        running.hub.key_refusal_reads = 2
+        for send in (
+            lambda client: client.emit("ovos.utterance.handle", {"utterances": [UTTERANCE]}),
+            lambda client: client.send_utterance(UTTERANCE, lang="fr-ca"),
+        ):
+            client = ThalovantClient(identity, noise_state_dir=str(tmp_path / "tool"))
+            try:
+                with pytest.raises(ThalovantClientKeyRejectedError):
+                    send(client)
+            finally:
+                client.close()
+    finally:
+        running.close()
+
+
+def test_a_first_send_returns_once_the_refusal_window_has_passed(tmp_path: Path) -> None:
+    """First contact is XX: the hub's verdict is a close or nothing, so the window is waited out."""
+
+    async def exercise() -> tuple[float, dict[str, Any], bool]:
+        hub = FakeHub()
+        await hub.start()
+        client = AsyncThalovantClient(hub.identity(hub.register()), noise_state_dir=str(tmp_path / "noise"))
+        try:
+            await client.connect(timeout=10)
+            connected = time.monotonic()
+            assert not _transport(client).accepted.is_set()
+            await asyncio.wait_for(client.send_utterance(UTTERANCE, lang="fr-ca"), 20)
+            waited = time.monotonic() - connected
+            session = await asyncio.wait_for(hub.new_session.get(), 5)
+            received = await asyncio.wait_for(session.received.get(), 5)
+            return waited, received, _transport(client).accepted.is_set()
+        finally:
+            await client.close()
+            await hub.stop()
+
+    waited, received, accepted = asyncio.run(exercise())
+    assert received["payload"]["type"] == "recognizer_loop:utterance"
+    assert received["payload"]["data"]["utterances"] == [UTTERANCE]
+    assert accepted
+    # Not less than the window, less what the handshake's own bookkeeping took.
+    assert waited >= _hive.REFUSAL_SETTLE_MS / 1000 - 0.1
+
+
+def test_a_send_on_a_paired_link_has_nothing_to_wait_for(tmp_path: Path) -> None:
+    """KK: the hub could only answer with this client's pinned key, so its answer is the verdict."""
+
+    async def exercise() -> tuple[list[str], bool, bool, dict[str, Any]]:
+        hub = FakeHub()
+        await hub.start()
+        identity = hub.identity(hub.register())
+        state = str(tmp_path / "noise")
+        first = AsyncThalovantClient(identity, noise_state_dir=state)
+        await first.connect(timeout=10)
+        await first.close()
+        client = AsyncThalovantClient(identity, noise_state_dir=state)
+        try:
+            await client.connect(timeout=10)
+            transport = _transport(client)
+            accepted, timer = transport.accepted.is_set(), transport._settle_timer is not None
+            await asyncio.wait_for(client.emit("ovos.utterance.handle", {"utterances": [UTTERANCE]}), 20)
+            await hub.new_session.get()  # the first client's
+            session = await asyncio.wait_for(hub.new_session.get(), 5)
+            return hub.patterns_chosen, accepted, timer, await asyncio.wait_for(session.received.get(), 5)
+        finally:
+            await client.close()
+            await hub.stop()
+
+    patterns, accepted, timer, received = asyncio.run(exercise())
+    assert patterns == ["XXpsk2", "KKpsk0"]
+    assert accepted and not timer
+    assert received["payload"]["type"] == "ovos.utterance.handle"
+
+
+def test_a_hub_that_has_spoken_has_accepted(tmp_path: Path) -> None:
+    """A frame under the session's keys ends the doubt before the window does."""
+
+    async def exercise() -> tuple[bool, bool]:
+        hub = FakeHub()
+        await hub.start()
+        client = AsyncThalovantClient(hub.identity(hub.register()), noise_state_dir=str(tmp_path / "noise"))
+        try:
+            await client.connect(timeout=10)
+            transport = _transport(client)
+            before = transport.accepted.is_set()
+            session = await asyncio.wait_for(hub.new_session.get(), 5)
+            await session.send_bus("hub.says", {"word": "bonjour"})
+            await asyncio.wait_for(transport.accepted.wait(), 5)
+            pending = transport._settle_timer is not None  # the window had not passed
+            await asyncio.wait_for(client.emit("ovos.utterance.handle", {"utterances": [UTTERANCE]}), 20)
+            return before, pending
+        finally:
+            await client.close()
+            await hub.stop()
+
+    before, pending = asyncio.run(exercise())
+    assert not before and pending
+
+
+def test_a_drop_inside_the_window_is_not_called_sent_nor_a_refusal(tmp_path: Path) -> None:
+    """A hub in trouble (1011) says nothing about the credentials, and nothing about the frame."""
+
+    async def exercise() -> BaseException:
+        hub = FakeHub()
+        await hub.start()
+
+        async def fall_over(session: Any, _message: dict[str, Any]) -> None:
+            await session.ws.close(code=1011)
+
+        hub.responder = fall_over
+        client = AsyncThalovantClient(
+            hub.identity(hub.register()), noise_state_dir=str(tmp_path / "noise"), auto_reconnect=False
+        )
+        try:
+            with pytest.raises(ThalovantConnectionError) as caught:
+                await asyncio.wait_for(client.emit("ovos.utterance.handle", {"utterances": [UTTERANCE]}), 20)
+            return caught.value
+        finally:
+            await client.close()
+            await hub.stop()
+
+    error = asyncio.run(exercise())
+    assert not isinstance(error, ThalovantHubRefusedError), repr(error)
+    assert "before the hub had confirmed the session" in str(error)
+
+
+def test_closing_the_client_ends_the_wait_without_an_error(tmp_path: Path) -> None:
+    async def exercise() -> None:
+        hub = FakeHub()
+        await hub.start()
+        client = AsyncThalovantClient(hub.identity(hub.register()), noise_state_dir=str(tmp_path / "noise"))
+        try:
+            await client.connect(timeout=10)
+            sending = asyncio.ensure_future(client.emit("ovos.utterance.handle", {"utterances": [UTTERANCE]}))
+            session = await asyncio.wait_for(hub.new_session.get(), 5)
+            await asyncio.wait_for(session.received.get(), 5)  # written, and now waiting out the window
+            assert not sending.done()
+            await client.close()
+            await asyncio.wait_for(sending, 5)
+        finally:
+            await client.close()
+            await hub.stop()
+
+    asyncio.run(exercise())
+
+
+def test_over_https_the_refusal_is_raised_as_it_is(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """HTTPS answers each request, so connect() already knew; emit wrapped it in a transport failure."""
+    hub = HttpsHub(tmp_path)
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(hub.cert_path))
+
+    async def exercise() -> BaseException:
+        identity = hub.identity()
+        options: dict[str, Any] = {"protocol": "https", "connect_timeout": 3, "handshake_timeout": 3}
+        satellite = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "satellite"), **options)
+        await satellite.connect(timeout=10)
+        await satellite.close()
+        client = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "tool"), **options)
+        try:
+            with pytest.raises(ThalovantConnectionError) as caught:
+                await asyncio.wait_for(client.emit("ovos.utterance.handle", {"utterances": [UTTERANCE]}), 30)
+            return caught.value
+        finally:
+            await client.close()
+
+    try:
+        error = asyncio.run(exercise())
+    finally:
+        hub.close()
+    assert isinstance(error, ThalovantClientKeyRejectedError), repr(error)
+    assert error.key_folder == str(tmp_path / "tool")
+
+
+# -- the command line -----------------------------------------------------------------
+
+
+@pytest.fixture
+def hub() -> Any:
+    running = HubThread()
+    yield running
+    running.close()
+
+
+def _identity_file(hub: HubThread, directory: Path) -> Path:
+    """An identity file for *hub*; the CLI keeps its key in ``hivemind`` beside it."""
+    record = hub.hub.clients.get("hub-access") or hub.hub.register()
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "identity.json"
+    path.write_text(json.dumps({
+        "access_key": record.access_key, "password": record.password, "site_id": "site",
+        "default_master": "https://127.0.0.1", "default_port": hub.hub.port,
+        "data_plane_endpoints": {"wss": hub.hub.url},
+        "protocols": {"wss": True, "http": False},
+    }), encoding="utf-8")
+    path.chmod(0o600)
+    return path
+
+
+def _pair_another_program(hub: HubThread, tmp_path: Path, *, reads: int = 2) -> None:
+    """The hub pins the key of a program that keeps it somewhere else."""
+    record = hub.hub.register()
+    satellite = ThalovantClient(
+        hub.hub.identity(record), noise_state_dir=str(tmp_path / "satellite"), auto_reconnect=False
+    )
+    satellite.connect(timeout=10)
+    satellite.close()
+    hub.hub.key_refusal_code = 1008
+    hub.hub.key_refusal_reads = reads
+
+
+COMMANDS = {
+    "emit": ["emit", "ovos.utterance.handle", "--data", json.dumps({"utterances": [UTTERANCE]})],
+    "emit an utterance": ["emit", "recognizer_loop:utterance", "--data", json.dumps({"utterances": [UTTERANCE]})],
+    "utter": ["utter", UTTERANCE, "--lang", "fr-ca"],
+}
+
+
+@pytest.mark.parametrize("command", COMMANDS.values(), ids=COMMANDS.keys())
+def test_cli_does_not_say_sent_when_the_hub_refused(
+    hub: HubThread, tmp_path: Path, capsys: pytest.CaptureFixture[str], command: list[str]
+) -> None:
+    _pair_another_program(hub, tmp_path)
+    identity = _identity_file(hub, tmp_path / "tool")
+
+    result = cli.main(["--identity", str(identity), *command])
+
+    printed = capsys.readouterr()
+    assert result == 1
+    assert printed.out == ""
+    assert printed.err.startswith("thalovant: The hub refused this client's Noise key")
+    assert str(tmp_path / "tool" / "hivemind") in printed.err
+    assert "Re-pair, or share the key folder" in printed.err
+    assert hub.hub.sessions == [] and hub.hub.dropped_after_refusal == 2
+
+
+@pytest.mark.parametrize("reads", [2, 0], ids=["close after the frame", "close before the frame"])
+@pytest.mark.parametrize("command", [COMMANDS["emit"], COMMANDS["utter"]], ids=["emit", "utter"])
+def test_cli_json_says_not_sent_and_why(
+    hub: HubThread, tmp_path: Path, capsys: pytest.CaptureFixture[str], command: list[str], reads: int
+) -> None:
+    _pair_another_program(hub, tmp_path, reads=reads)
+    identity = _identity_file(hub, tmp_path / "tool")
+
+    result = cli.main(["--identity", str(identity), "--json", *command])
+
+    printed = capsys.readouterr()
+    assert result == 1
+    answer = json.loads(printed.out)
+    assert answer["sent"] is False
+    assert answer["error"] == "ThalovantClientKeyRejectedError"
+    assert "Re-pair, or share the key folder" in answer["message"]
+    assert printed.err == f"thalovant: {answer['message']}\n"
+
+
+@pytest.mark.parametrize("command", COMMANDS.values(), ids=COMMANDS.keys())
+def test_cli_says_sent_when_the_hub_has_it(
+    hub: HubThread, tmp_path: Path, capsys: pytest.CaptureFixture[str], command: list[str]
+) -> None:
+    identity = _identity_file(hub, tmp_path / "tool")
+
+    result = cli.main(["--identity", str(identity), *command])
+
+    printed = capsys.readouterr()
+    assert (result, printed.out, printed.err) == (0, "sent\n", "")
+    session = hub.session()
+    received = hub.call(lambda: asyncio.wait_for(session.received.get(), 5))
+    expected = command[1] if command[0] == "emit" else "recognizer_loop:utterance"
+    assert received["payload"]["type"] == expected
+    assert received["payload"]["data"]["utterances"] == [UTTERANCE]
+
+
+def test_cli_json_says_sent(hub: HubThread, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    identity = _identity_file(hub, tmp_path / "tool")
+
+    result = cli.main(["--identity", str(identity), "--json", *COMMANDS["utter"]])
+
+    printed = capsys.readouterr()
+    assert result == 0
+    assert json.loads(printed.out) == {"sent": True}
+    assert printed.err == ""
+
+
+def test_cli_json_reports_a_bad_argument_as_not_sent(
+    hub: HubThread, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    identity = _identity_file(hub, tmp_path / "tool")
+
+    result = cli.main(["--identity", str(identity), "--json", "emit", "custom.event", "--data", "[1]"])
+
+    printed = capsys.readouterr()
+    assert result == 1
+    assert json.loads(printed.out) == {
+        "sent": False, "error": "ValueError", "message": "--data must be a JSON object",
+    }
+    assert printed.err == "thalovant: --data must be a JSON object\n"
