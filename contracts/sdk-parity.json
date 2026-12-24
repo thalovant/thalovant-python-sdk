@@ -989,7 +989,7 @@
       "src/thalovant/client.py": "7c47a0d8437f30a9cf137aaf90827846bbf3822dfde07db7849c6deddb98febe",
       "src/thalovant/context.py": "5c6fd2ee632d3750f2a096581e0b40e9dffd63bf28f959248862279fd5db82ae",
       "src/thalovant/control.py": "279098d2e8e5c335abf7ded068026c541172c5ffff2b7488430dc0cc2bc9caeb",
-      "src/thalovant/conversation.py": "ba2c25e2f44fa41bb37aea61104d85581918cbbdc44f458f07dc098d62825adb",
+      "src/thalovant/conversation.py": "251a1df57a55807df0ffb60f1919cf2e564d5d67d5650bb3a50161f2262529e6",
       "src/thalovant/errors.py": "b088d7790a94e9718390ad428bab2409f95c391c20c0e285bd6f4d286c3c4563",
       "src/thalovant/events.py": "f2d08216c6993d3374292589f6aa48f3bbf27d97f409cc03af32c37110bf1e95",
       "src/thalovant/home.py": "934f2618a39f35bd7d95b0ff8544b543e7089f8103aa89a5943c01735ccbefe6",

@@ -255,3 +255,8 @@ MIT. See [LICENSE](LICENSE).
 By default, `ask()` waits 12 seconds. If a managed hub confirms it queued this question during recovery, the client allows up to 45 extra seconds once, without resending. A silent hub gets no extra time. Set `timeout` for a fixed deadline.
 
 For a strict 12-second limit, use `client.ask("Next train?", timeout=12)`. A timeout does not prove a command failed. Check its result before trying again.
+
+The same wait applies to synchronous and asynchronous `conversation().ask()` calls.
+A synchronous `HubSession` serializes calls, including recovery. Another question
+can time out before sending while that slot is occupied. Closing the session
+drains admitted work. Use separate identities for independent devices.

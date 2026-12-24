@@ -269,3 +269,54 @@ def test_only_matching_progress_extends_implicit_ask_once(monkeypatch, mode):
         assert peer.sent == 1
     finally:
         sdk.close()
+
+
+def test_recovery_with_omitted_timeout_through_public_ask_helpers():
+    """Exercise the real default through every wrapper in one 12-second wait."""
+    import asyncio
+    from thalovant import AsyncThalovantClient, ThalovantIdentity
+    from thalovant.session import AsyncHubSession, HubSession
+
+    def script(peer):
+        peer.bus("thalovant.runtime.waiting", context=dict(peer.context, thalovant_interim=True))
+        timer = threading.Timer(12.5, peer.bus, args=("speak", {"utterance": "final"}))
+        timer.daemon = True
+        timer.start()
+
+    def synchronous(mode):
+        peer = QueryTransport(script)
+        sdk = client(peer)
+        owner = HubSession(lambda: sdk, warm=False) if mode == "session" else sdk
+        try:
+            target = sdk.conversation() if mode == "conversation" else owner
+            assert target.ask("hello").text == "final"
+            assert peer.sent == 1
+        finally:
+            owner.close()
+
+    async def asynchronous(mode):
+        peer = QueryTransport(script)
+        identity = ThalovantIdentity(
+            access_key="fixture", password="fixture", default_master="https://fixture.invalid", site_id="fixture",
+        )
+        sdk = AsyncThalovantClient(identity, transport=peer, reply_settle_seconds=0)
+
+        async def connect():
+            return sdk
+
+        owner = AsyncHubSession(connect) if mode == "session" else sdk
+        try:
+            target = sdk.conversation() if mode == "conversation" else owner
+            assert (await target.ask("hello")).text == "final"
+            assert peer.sent == 1
+        finally:
+            await owner.close()
+
+    async def exercise():
+        modes = ("direct", "conversation", "session")
+        await asyncio.gather(
+            *(asyncio.to_thread(synchronous, mode) for mode in modes),
+            *(asynchronous(mode) for mode in modes),
+        )
+
+    asyncio.run(exercise())
