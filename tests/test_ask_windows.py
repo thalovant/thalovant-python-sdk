@@ -235,3 +235,88 @@ def test_explicit_async_ask_cancellation_after_speech_cannot_become_success():
             await sdk.close()
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("mode", ["matching", "other", "unmarked", "explicit", "repeated"])
+def test_only_matching_progress_extends_implicit_ask_once(monkeypatch, mode):
+    from thalovant import client as module
+    from thalovant._question import DefaultAskBudget
+
+    monkeypatch.setattr(module, "RECOVERY_GRACE", 0.25)
+
+    def script(peer):
+        def answer():
+            context = dict(peer.context, thalovant_interim=mode != "unmarked")
+            if mode == "other":
+                context.update(request_id="unrelated", thalovant_request_id="unrelated", session={})
+            peer.bus("thalovant.runtime.waiting", context=context)
+            if mode == "repeated":
+                peer.bus("thalovant.runtime.waiting", context=context)
+            time.sleep(0.52 if mode == "repeated" else 0.27)
+            peer.bus("speak", {"utterance": "final"})
+
+        threading.Thread(target=answer, daemon=True).start()
+
+    peer = QueryTransport(script)
+    sdk = client(peer)
+    try:
+        if mode == "matching":
+            reply = sdk.ask("hello", timeout=DefaultAskBudget(0.16))
+            assert reply.text == "final"
+        else:
+            with pytest.raises(ThalovantTimeoutError):
+                sdk.ask("hello", timeout=0.16 if mode == "explicit" else DefaultAskBudget(0.16))
+        assert peer.sent == 1
+    finally:
+        sdk.close()
+
+
+def test_recovery_with_omitted_timeout_through_public_ask_helpers():
+    """Exercise the real default through every wrapper in one 12-second wait."""
+    import asyncio
+    from thalovant import AsyncThalovantClient, ThalovantIdentity
+    from thalovant.session import AsyncHubSession, HubSession
+
+    def script(peer):
+        peer.bus("thalovant.runtime.waiting", context=dict(peer.context, thalovant_interim=True))
+        timer = threading.Timer(12.5, peer.bus, args=("speak", {"utterance": "final"}))
+        timer.daemon = True
+        timer.start()
+
+    def synchronous(mode):
+        peer = QueryTransport(script)
+        sdk = client(peer)
+        owner = HubSession(lambda: sdk, warm=False) if mode == "session" else sdk
+        try:
+            target = sdk.conversation() if mode == "conversation" else owner
+            assert target.ask("hello").text == "final"
+            assert peer.sent == 1
+        finally:
+            owner.close()
+
+    async def asynchronous(mode):
+        peer = QueryTransport(script)
+        identity = ThalovantIdentity(
+            access_key="fixture", password="fixture", default_master="https://fixture.invalid", site_id="fixture",
+        )
+        sdk = AsyncThalovantClient(identity, transport=peer, reply_settle_seconds=0)
+
+        async def connect():
+            return sdk
+
+        owner = AsyncHubSession(connect) if mode == "session" else sdk
+        try:
+            target = sdk.conversation() if mode == "conversation" else owner
+            assert (await target.ask("hello")).text == "final"
+            assert peer.sent == 1
+        finally:
+            await owner.close()
+
+    async def exercise():
+        modes = ("direct", "conversation", "session")
+        await asyncio.gather(
+            *(asyncio.to_thread(synchronous, mode) for mode in modes),
+            *(asynchronous(mode) for mode in modes),
+        )
+
+    asyncio.run(exercise())

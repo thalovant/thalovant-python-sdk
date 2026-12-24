@@ -71,3 +71,13 @@ class QuestionWait:
         pause = PAUSES_SECONDS[min(self._looks, len(PAUSES_SECONDS) - 1)]
         self._looks += 1
         return min(pause, latest)
+
+
+class DefaultAskBudget(float):
+    """The time left from ask's implicit budget, even after a reconnect.
+
+    A caller-supplied float (including 12.0) is always a hard limit.
+    """
+
+
+RECOVERY_GRACE = 45.0  # The managed listener's maximum unsent queue residence.

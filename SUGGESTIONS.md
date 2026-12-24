@@ -49,3 +49,5 @@
 - Problem: `HubSession` runs one connection attempt at a time. A `connect` callable with no timeout of its own that never returns means no further attempt.
 - Proposal: an optional ceiling on one attempt, after which its client is retired on arrival and a new attempt may start.
 - Impact: low for the SDK's own clients, whose handshakes are bounded.
+
+**Managed hub recovery.** Keep the late-answer and cancellation checks when changing request deadlines.

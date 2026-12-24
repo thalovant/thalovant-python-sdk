@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, AsyncIterator, Iterator
 
+from ._question import DefaultAskBudget
 from .events import (
     EventHandler,
     EventPredicate,
@@ -45,7 +46,7 @@ class ThalovantConversation:
         self,
         text: str,
         *,
-        timeout: float = 12.0,
+        timeout: float = DefaultAskBudget(12.0),
         lang: str | None = None,
         context: dict[str, Any] | None = None,
         request_id: str | None = None,
@@ -227,7 +228,7 @@ class AsyncThalovantConversation:
         self,
         text: str,
         *,
-        timeout: float = 12.0,
+        timeout: float = DefaultAskBudget(12.0),
         lang: str | None = None,
         context: dict[str, Any] | None = None,
         request_id: str | None = None,
