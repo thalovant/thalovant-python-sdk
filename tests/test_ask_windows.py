@@ -235,3 +235,37 @@ def test_explicit_async_ask_cancellation_after_speech_cannot_become_success():
             await sdk.close()
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("mode", ["matching", "other", "unmarked", "explicit", "repeated"])
+def test_only_matching_progress_extends_implicit_ask_once(monkeypatch, mode):
+    from thalovant import client as module
+    from thalovant._question import DefaultAskBudget
+
+    monkeypatch.setattr(module, "RECOVERY_GRACE", 0.25)
+
+    def script(peer):
+        def answer():
+            context = dict(peer.context, thalovant_interim=mode != "unmarked")
+            if mode == "other":
+                context.update(request_id="unrelated", thalovant_request_id="unrelated", session={})
+            peer.bus("thalovant.runtime.waiting", context=context)
+            if mode == "repeated":
+                peer.bus("thalovant.runtime.waiting", context=context)
+            time.sleep(0.52 if mode == "repeated" else 0.27)
+            peer.bus("speak", {"utterance": "final"})
+
+        threading.Thread(target=answer, daemon=True).start()
+
+    peer = QueryTransport(script)
+    sdk = client(peer)
+    try:
+        if mode == "matching":
+            reply = sdk.ask("hello", timeout=DefaultAskBudget(0.16))
+            assert reply.text == "final"
+        else:
+            with pytest.raises(ThalovantTimeoutError):
+                sdk.ask("hello", timeout=0.16 if mode == "explicit" else DefaultAskBudget(0.16))
+        assert peer.sent == 1
+    finally:
+        sdk.close()

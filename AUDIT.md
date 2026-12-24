@@ -130,3 +130,5 @@ Read at branch `feat/browser-sign-in` (from `main` 44b6e2b). Behind it: the full
 
 - Fixed: `HubSession` and `AsyncHubSession` held their lock for the length of a connection attempt, so a hub that accepted and said nothing blocked later questions and `close()` (`tests/test_redial_does_not_block.py`).
 - Open: a `connect` callable that never returns still occupies the single dial for good. Questions and `close()` return, but no new attempt starts.
+
+**Managed hub recovery.** The recovery path accepts only a matching request ID with the explicit interim flag. It never sends a second command.

@@ -51,6 +51,7 @@ from ._loop import LoopThread as _LoopThread
 from ._loop import OffLoop as _OffLoop
 from ._loop import on_loop_thread as _on_loop_thread
 from ._loop import spawn as _spawn
+from ._question import RECOVERY_GRACE, DefaultAskBudget
 from ._question import QuestionWait as _QuestionWait
 from ._question import worth_waiting_for as _worth_waiting_for
 from ._version import USER_AGENT
@@ -1636,7 +1637,7 @@ class AsyncThalovantClient:
         self,
         text: str,
         *,
-        timeout: float = 12.0,
+        timeout: float = DefaultAskBudget(12.0),
         lang: str = "en-us",
         context: dict[str, Any] | None = None,
         session_id: str | None = None,
@@ -1777,7 +1778,7 @@ class AsyncThalovantClient:
         self,
         text: str,
         *,
-        timeout: float = 12.0,
+        timeout: float = DefaultAskBudget(12.0),
         lang: str = "en-us",
         context: dict[str, Any] | None = None,
         session_id: str | None = None,
@@ -1794,7 +1795,7 @@ class AsyncThalovantClient:
         self,
         text: str,
         *,
-        timeout: float = 12.0,
+        timeout: float = DefaultAskBudget(12.0),
         lang: str = "en-us",
         context: dict[str, Any] | None = None,
         session_id: str | None = None,
@@ -1828,7 +1829,10 @@ class AsyncThalovantClient:
                     await self._connect(wait.remaining())
                 return await self._query(
                     prompt,
-                    timeout=deadline - time.monotonic(),
+                    timeout=(
+                        DefaultAskBudget(deadline - time.monotonic())
+                        if isinstance(timeout, DefaultAskBudget) else deadline - time.monotonic()
+                    ),
                     lang=lang,
                     context=request,
                     request_id=request_id,
@@ -1967,6 +1971,7 @@ class AsyncThalovantClient:
             raise ThalovantTimeoutError("Hub query deadline expired.")
         loop = self._enter()
         deadline = time.monotonic() + timeout
+        can_wait = not direct and isinstance(timeout, DefaultAskBudget)
         if direct and not self._link.supports_query():
             raise ThalovantRuntimeError("This transport does not support HiveMind query frames.")
 
@@ -2027,6 +2032,7 @@ class AsyncThalovantClient:
             done.set()
 
         def handle_query_frame(message: Any) -> None:
+            nonlocal deadline, can_wait, timeout
             nonlocal failure_event, soft_failure_event, terminal
             nonlocal empty_deadline, settle_deadline, dropped_media, media_chars, hub_finished
             # The end of the turn is the one place a hub states what the
@@ -2091,6 +2097,18 @@ class AsyncThalovantClient:
                         return
                 elif event.request_id != request_id:
                     return
+            if event.name == "thalovant.runtime.waiting":
+                # One correlated queue notice buys time for the final answer.
+                # Never surface progress as speech or restart a settling turn.
+                if (
+                    can_wait and event.context.get("thalovant_interim") is True
+                    and published is not None and published.is_set() and not events
+                ):
+                    can_wait = False
+                    deadline += RECOVERY_GRACE
+                    timeout += RECOVERY_GRACE
+                    moved.set()
+                return
             if event.name == EVENT_AUDIO_QUEUE:
                 # A skill sound rides along with the speech, in order. It
                 # never settles or fails the reply, and it is bounded here
@@ -2144,7 +2162,7 @@ class AsyncThalovantClient:
             kinds = ("query", "cascade") if direct else (
                 EVENT_SPEAK, EVENT_OVOS_UTTERANCE_SPEAK, EVENT_UTTERANCE_HANDLED,
                 EVENT_INTENT_FAILURE, EVENT_INTENT_UNMATCHED, EVENT_POLICY_DENIED,
-                EVENT_QUERY_TIMEOUT, EVENT_AUDIO_QUEUE,
+                EVENT_QUERY_TIMEOUT, EVENT_AUDIO_QUEUE, "thalovant.runtime.waiting",
             )
             for kind in kinds:
                 if terminal or cancellation.is_set():
@@ -2945,7 +2963,7 @@ class ThalovantClient:
         self,
         text: str,
         *,
-        timeout: float = 12.0,
+        timeout: float = DefaultAskBudget(12.0),
         lang: str = "en-us",
         context: dict[str, Any] | None = None,
         session_id: str | None = None,

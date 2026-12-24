@@ -831,7 +831,7 @@
       ]
     },
     "runtime": {
-      "description": "Runtime messages, correlation, lifecycle, Noise and inventory queries within each supported transport tier. A question (ask) asked while a link that was up is down, or whose link goes before the first byte of it is written, waits up to 6 s for the link (never past the caller's timeout) and is then sent; once any of it may have been written it is never sent again, a hub never reached is not waited for, and after one wait has run out the next question fails at once until a link is up again.",
+      "description": "Runtime messages, correlation, lifecycle, Noise and inventory queries within each supported transport tier. A question (ask) asked while a link that was up is down, or whose link goes before the first byte of it is written, waits up to 6 s for the link (never past the caller's timeout) and is then sent; once any of it may have been written it is never sent again, a hub never reached is not waited for, and after one wait has run out the next question fails at once until a link is up again. For a managed ask with an implicit timeout, allow one extra 45 s only for thalovant.runtime.waiting with a matching request ID and context.thalovant_interim true before the reply. Never repeat the send or treat progress as speech. Explicit caller budgets and cancellation remain authoritative.",
       "files": [
         "src/thalovant/__init__.py",
         "src/thalovant/_aiohttp.py",
@@ -885,7 +885,8 @@
         }
       },
       "tests": [
-        "tests/test_public_conformance.py"
+        "tests/test_public_conformance.py",
+        "tests/test_ask_windows.py"
       ],
       "vectors": [
         "reply-claim-vectors.json"
@@ -979,13 +980,13 @@
       "src/thalovant/_loopback.py": "2399815a0844f6ef24a1ba3b978a65e581945ac61b64f561be59cd0e7bd185e3",
       "src/thalovant/_noise.py": "5a13e3309f84d6761218d46f0ddddaeff9436bd7030c98f36e74eb31e6efbbf6",
       "src/thalovant/_noise_runtime.py": "5586628a803fc58f3fe9ca2f2674a7c00633cc208c47846ed77f66d3fb378473",
-      "src/thalovant/_question.py": "0a981db661814eeaa1126e7b4719b0c5049b771c7ece9a93499cb335f1f58f44",
+      "src/thalovant/_question.py": "7059b6362106eeeb60aaed7cc7ac135d88c9414d41eb1dccc246e3345c5583f6",
       "src/thalovant/_wire.py": "f6e589b234ca8a1f369a0d82ccc89bb2bdc95bdad7a140ffd16a7fdd46fef0e7",
       "src/thalovant/_yaml.py": "14741e3d6aca4d2007eeff8f1d6f1816a38120f5728e8d1db728b493636dc0ff",
       "src/thalovant/agent.py": "1df7b0b39275054aa9c579bdac4e63a92cba3a6c6db80293b5117649060927b8",
       "src/thalovant/chat_apps.py": "64d0f88cfb0558fb582e5cdd52ef72c23a2e491df3f0407f05fb009a4cb8951b",
       "src/thalovant/cli.py": "179e0f7022bbc249167fa3d2e4711fdb1dd05eb900ca2f6e4c729040628e7e37",
-      "src/thalovant/client.py": "549cb92d7836fca0ef7af7c9cb99d10026fab7f68ce9613e1a2c3fed7e39715e",
+      "src/thalovant/client.py": "7c47a0d8437f30a9cf137aaf90827846bbf3822dfde07db7849c6deddb98febe",
       "src/thalovant/context.py": "5c6fd2ee632d3750f2a096581e0b40e9dffd63bf28f959248862279fd5db82ae",
       "src/thalovant/control.py": "279098d2e8e5c335abf7ded068026c541172c5ffff2b7488430dc0cc2bc9caeb",
       "src/thalovant/conversation.py": "ba2c25e2f44fa41bb37aea61104d85581918cbbdc44f458f07dc098d62825adb",
@@ -1002,7 +1003,7 @@
       "src/thalovant/native_auth.py": "b43af96f0f72b281efffac6cd848b42f6128d72f99f2b29468be0cda02d4b69b",
       "src/thalovant/protocols.py": "9e90b7751af9bccfca5064ba57b507d950cce9245602252473437f2d8d904435",
       "src/thalovant/rich.py": "7b4046ead3abca687e7cd353e653ced2e60b66f6d0b8b776367e8172fe218beb",
-      "src/thalovant/session.py": "f9934f6e9f3ed1ec7054eff048fcba8f76949eaab7c3acd3c2486d379de2b351",
+      "src/thalovant/session.py": "33f2d9f0f0a6d3eead8e8ffdbd775e36fab2ab6a70701eab4c25f7f65adf90ce",
       "src/thalovant/subscriptions.py": "69f4f2c03a0824912c35a29b9f3ac4e72ba4ad98d88da0ef337467b10cb826a3",
       "src/thalovant/transport.py": "5e7c9ca7cd29713536a274383c1b5c2876a3a617fcc1cc1236b492204446542c"
     }
@@ -1060,7 +1061,8 @@
     "5a17762611ba15c973d9561fafae4136ee77dbde90be8997a190074164965975",
     "e1c20e173380b840e8f581b8d0e0abe001587e657086021020889de30d8edb5f",
     "1d789d9a59eaa6ab00e820e34ffaf8099d5f4376db46d113998e88fb7dba8f03",
-    "74308d18b1bf2cec7f93133325c62b5076f53ddbc8c16c00f1d332d7ec34879d"
+    "74308d18b1bf2cec7f93133325c62b5076f53ddbc8c16c00f1d332d7ec34879d",
+    "3518b4993cd90d5e37c54bced7ac4e817c0da2f816111dbabd1633d050d24a4f"
   ],
   "schema_version": 1
 }

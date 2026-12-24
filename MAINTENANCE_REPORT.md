@@ -500,3 +500,5 @@ Ten CodeRabbit review threads were still unresolved on three merged PRs. Each wa
   - The work was done under the platform owner's instruction to handle every CodeRabbit comment.
   - Hosted CI and the CodeRabbit review on the follow-up PR gate the merge.
   - No release was cut and no version was bumped.
+
+**Managed hub recovery.** Exercise the default wait, explicit timeouts and unrelated progress with tests/test_ask_windows.py.

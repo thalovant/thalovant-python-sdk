@@ -101,3 +101,5 @@ It waits and sends, it does not resend. A question asked while a link that was u
 ### What happens to a question while a reconnect hangs?
 
 It fails within its own `timeout` (six seconds when the link had been up and the reconnect was already under way) and is not sent. `HubSession.close()` and `AsyncHubSession.close()` do not wait for the reconnect.
+
+**Managed hub recovery.** By default, `ask()` waits 12 seconds. If a managed hub confirms it queued this question during recovery, the client allows up to 45 extra seconds once, without resending. A silent hub gets no extra time. Set `timeout` for a fixed deadline.

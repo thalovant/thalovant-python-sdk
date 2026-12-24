@@ -32,7 +32,7 @@ from typing import Any, Awaitable, Callable, Iterator
 from urllib.parse import urlsplit
 
 from ._loop import spawn
-from ._question import QuestionWait, worth_waiting_for
+from ._question import DefaultAskBudget, QuestionWait, worth_waiting_for
 from .errors import (
     ThalovantClientKeyRejectedError,
     ThalovantConnectionError,
@@ -617,7 +617,7 @@ class HubSession:
                 raise ThalovantConnectionError(_LATE)
             if wait is None and deadline - left - began < _NOTICEABLE_SECONDS:
                 return client, kwargs  # a dial that took no time costs the question none
-            return client, {**kwargs, "timeout": left}
+            return client, {**kwargs, "timeout": left if "timeout" in kwargs else DefaultAskBudget(left)}
 
 
 class AsyncHubSession:
@@ -1086,7 +1086,7 @@ class AsyncHubSession:
                 raise ThalovantConnectionError(_LATE)
             if wait is None and deadline - left - began < _NOTICEABLE_SECONDS:
                 return kwargs  # a dial that took no time costs the question none
-            return {**kwargs, "timeout": left}
+            return {**kwargs, "timeout": left if "timeout" in kwargs else DefaultAskBudget(left)}
 
 
 def _consume(future: asyncio.Future[Any]) -> None:

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.8
+
+- By default, `ask()` waits 12 seconds. If a managed hub confirms it queued this question during recovery, the client allows up to 45 extra seconds once, without resending. A silent hub gets no extra time. Set `timeout` for a fixed deadline.
+
 
 ## Unreleased
 
