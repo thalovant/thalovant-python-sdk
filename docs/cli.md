@@ -39,7 +39,22 @@ thalovant --identity _identity.json doctor
 thalovant --identity _identity.json --json doctor
 ```
 
-Runs identity, endpoint, connect, handshake, and transport checks.
+Runs identity, endpoint, connect, handshake, and transport checks. Exit 0 when
+all pass, 1 otherwise.
+
+`connect` passes only once the hub holds the session. A hub that refused this
+client's key fails it, and the refusal is the detail:
+
+```text
+Thalovant doctor: failed
+- identity: ok (0 ms) - site_id=...
+- endpoint: ok (0 ms) - https://...
+- connect: failed (391 ms) - The hub refused this client's Noise key: ... Re-pair, or share the key folder: ...
+- transport: failed (144 ms) - The hub refused this client's Noise key: ...
+```
+
+`doctor` opens the connection itself, so a hub that is away shows as a failed
+`connect` check in the report.
 
 ### `health`
 
@@ -47,7 +62,14 @@ Runs identity, endpoint, connect, handshake, and transport checks.
 thalovant --identity _identity.json health
 ```
 
-Checks the live transport state.
+Checks the live transport state. Prints `ok` and exits 0 only for a link the
+hub holds. A link the hub refused prints `failed` with the refusal as
+`last_error` and exits 1; `--json` adds `"error"` with the refusal's class
+(`ThalovantClientKeyRejectedError` or `ThalovantHubRefusedError`).
+
+`health` and `doctor` take up to 0.75 s longer the first time a key is used
+against a hub, for the same reason as `utter` and `emit`: see
+[What `sent` means](#what-sent-means). Later runs are not slower.
 
 ### `ask`
 
@@ -149,9 +171,12 @@ for this connection when it first connected. This client's key is in ...
 Re-pair, or share the key folder: ...
 ```
 
-With `--json`, `utter` and `emit` print `{"sent": true}`, or on any failure
+With `--json`, `utter` and `emit` print `{"sent": true}`, or on a failure
 `{"error": "ThalovantClientKeyRejectedError", "message": "...", "sent": false}`
-on stdout, next to the line on stderr.
+on stdout, next to the line on stderr. Three cases print no JSON: arguments the
+command line refuses (exit 2, usage on stderr), an interrupt (exit 130), and a
+failure to close the connection after `{"sent": true}` was printed (exit 1, the
+error on stderr; stdout keeps its one result).
 
 The first `utter` or `emit` with a new key takes up to 0.75 s longer than the
 later ones. On first contact the hub answers a key it accepts with silence and

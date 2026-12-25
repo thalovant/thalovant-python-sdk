@@ -106,6 +106,9 @@ class FakeHub:
         #: encrypted HELLO and its first message are on the wire before the
         #: close arrives; on a loopback socket the close would win the race.
         self.key_refusal_reads = 0
+        #: Seconds the close then takes to reach the client: the distance
+        #: itself, for a client that sends nothing more and only waits.
+        self.key_refusal_delay = 0.0
         #: The frames it read and dropped that way.
         self.dropped_after_refusal = 0
         #: Answer the WebSocket upgrade with this HTTP status instead.
@@ -305,6 +308,8 @@ class FakeHub:
             if message.type is not aiohttp.WSMsgType.BINARY:
                 break
             self.dropped_after_refusal += 1  # "decode failed": nothing reaches the bus
+        if self.key_refusal_delay:
+            await asyncio.sleep(self.key_refusal_delay)
         if self.key_refusal_code is None:
             await close_without_status(ws)
         else:

@@ -24,7 +24,9 @@ read there. On a WebSocket and over HTTPS polling it means the message was
 written and the hub holds the session. A hub that refused the session raises
 `ThalovantClientKeyRejectedError` or `ThalovantHubRefusedError`; a link that
 closed otherwise before the hub confirmed it raises `ThalovantConnectionError`.
-The message is not written again. The first send on a WebSocket link opened
+The message is not written again. If you close the client while one of these
+calls waits, it returns at once without an error, and without the hub having
+confirmed anything. The first send on a WebSocket link opened
 with a new key (an XX handshake) returns up to 750 ms after the handshake,
 unless the hub has sent something first; the message goes out at once. See
 `AsyncThalovantClient.emit` and `AsyncHiveMindTransport.settle`.

@@ -74,13 +74,16 @@ Models in `src/thalovant/intercom.py`; guide `docs/guides/intercom.md`. Announce
 | Fact | Value |
 | :--- | :--- |
 | Returning means | the frame is written and the hub holds the session |
-| Returning does not mean | the hub acted on it; a later drop, denial or refusal is not seen |
+| Returning does not mean | the hub acted on it; a later drop, denial or refusal is not seen. A call cut short by the caller's own `close()` returns without the hub's confirmation |
 | Hub refused this client's key | `ThalovantClientKeyRejectedError` (`key_folder`, `other_key_folder`) |
 | Hub refused the credentials otherwise | `ThalovantHubRefusedError` |
 | Link closed otherwise before the hub confirmed | `ThalovantConnectionError` |
 | Session known to be held | KK handshake; a frame from the hub under the session's keys; link still up 750 ms after the handshake (`REFUSAL_SETTLE_MS`); HTTPS polling (each request answered) |
 | Added wait | up to 750 ms from the handshake, only on a WebSocket link just opened with XX and still silent; 0 otherwise |
 | Cannot tell | MQTT, a custom `transport=` |
+| `healthcheck()` on a refused link | raises the refusal; any other drop is a snapshot with `ok` false |
+| `doctor()` on a refused link | `connect` check fails, detail is the refusal |
+| `thalovant health` / `doctor` on a refused link | exit 1; `failed` with the refusal as `last_error` (`--json health` adds `"error": "<class>"`); `Thalovant doctor: failed` with `connect: failed` |
 | CLI | exit 1 and the error on stderr; `--json`: `{"sent": true}` or `{"sent": false, "error": "<class>", "message": "..."}` |
 | Code | `AsyncThalovantClient._publish` (`src/thalovant/client.py`), `AsyncHiveMindTransport.settle` and `.refusal` (`src/thalovant/_hive.py`), `_print_sent` (`src/thalovant/cli.py`) |
 | Tests | `tests/test_sent_means_the_hub_has_it.py` |

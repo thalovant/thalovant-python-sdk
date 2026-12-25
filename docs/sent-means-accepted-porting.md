@@ -67,12 +67,24 @@ there is no wait at all.
 Do not write the frame a second time when the link closes during the wait.
 The hub may have taken the first one.
 
+Two traps found in review of the Python change:
+
+- If the send redials after a failed connect and cleans up through the same
+  `close()` a caller uses, do not take that cleanup for the caller hanging up.
+  Python counted closes from before the dial and then swallowed the refusal
+  of the second link.
+- A wait that runs out of time is acceptance only if the same link is still
+  up. During a teardown the window's timer is already cancelled and time
+  passing proves nothing.
+
 ## What to raise
 
 Classify the close exactly as the link-keeping contract already does
 (`contracts/conformance/link-keeping-vectors.json`): a close with code 1000,
 1005 or 1008, during the handshake or within `REFUSAL_SETTLE_MS` after it,
-before any authenticated hub frame, is a refusal.
+before any authenticated hub frame, is a refusal. A code the transport learns
+more than `CLOSE_CODE_GRACE_MS` (250 ms) after the close does not count: that
+close is a drop.
 
 | The link closed | Raise |
 | :--- | :--- |
@@ -93,6 +105,25 @@ A command or tool that prints success prints it only after the send returned.
 On failure it exits non-zero (or returns a tool error) and its machine-readable
 output says so: Python's CLI prints `{"sent": false, "error": "<class>",
 "message": "..."}` with `--json`.
+
+## Health checks and diagnostics
+
+The same hole is in anything that calls a link healthy because the handshake
+finished: a `healthcheck`, a `doctor`, a tool that prints "connected". Python's
+`thalovant doctor` printed `connect: ok` on a refused link, and `thalovant
+health` printed `ok` whenever the close had not arrived yet.
+
+- Wait for the same signals after connecting, before reporting.
+- A refusal is the result, with the refusal's message as the reason. Python's
+  `healthcheck()` raises the refusal error, because programs poll it in a loop
+  and a refused link is not a state to poll again; any other drop stays a
+  not-ok snapshot. `doctor()` fails its connect check with the refusal as the
+  detail.
+- A command that prints the result exits non-zero, and its machine-readable
+  output names the refusal's class.
+- A diagnostic command should open the connection itself. If the program
+  connects before the command runs, a refusal seen during connect ends the
+  program before the report is printed.
 
 ## Where to put the wait
 
@@ -117,6 +148,9 @@ wrong reason. The fake must refuse the way a real network shows it:
    answering**.
 3. Then close, with 1008 and with no status (two cases).
 
+For a health check the client sends nothing after the HELLO, so give the fake
+a delay instead: read the HELLO, wait 200 ms, close.
+
 Python's fake is `FakeHub.key_refusal_code` and `key_refusal_reads` in
 `tests/fake_hub.py`. The tests are `tests/test_sent_means_the_hub_has_it.py`.
 The ones to carry over:
@@ -130,5 +164,13 @@ The ones to carry over:
   the frame;
 - a paired (KK) link and a link the hub has already spoken on do not wait;
 - closing the client during the wait ends it without an error;
+- a first dial that fails, then a second link the hub refuses, still raises
+  the refusal;
+- a wait that times out while the link is being torn down raises the
+  connection error;
+- the health check and the diagnostics on a refused link (hub closes 200 ms
+  after reading the HELLO, and as the handshake ends): not ok, the refusal as
+  the reason; on an accepted link their output is unchanged;
 - a command or tool that reports success reports failure instead, in text and
-  in its machine-readable form.
+  in its machine-readable form, and prints one result, not two, when closing
+  fails after a confirmed send.

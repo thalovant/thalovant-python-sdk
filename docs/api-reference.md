@@ -61,8 +61,8 @@ Common methods:
 
 - `connect()`
 - `close()` / `disconnect()`
-- `healthcheck() -> ThalovantHealth`
-- `doctor() -> ThalovantDoctorReport`
+- `healthcheck() -> ThalovantHealth`: connects if needed and waits for the hub's verdict on a new link (up to 750 ms after an XX handshake on a WebSocket, else nothing). Raises `ThalovantClientKeyRejectedError` or `ThalovantHubRefusedError` when the hub refused the link; any other drop is in the snapshot (`ok` false).
+- `doctor() -> ThalovantDoctorReport`: its `connect` check fails on a link the hub refused, with the refusal as the detail.
 - `ask(text, timeout=12.0, lang="en-us", context=None, session_id=None, request_id=None, stt_lang=None, pipeline=None, location=None) -> ThalovantReply`
 - `send_utterance(text, lang="en-us", context=None, session_id=None, request_id=None)`
 - `send_action(payload, title=None, lang="en-us", context=None, session_id=None, request_id=None)`

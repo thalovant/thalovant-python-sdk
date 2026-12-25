@@ -1,10 +1,10 @@
 # Suggestions: thalovant (Python SDK)
 
-## `connect()`, `health` and `doctor` should not call a refused link connected
+## `connect()` and `ask()` on a link the hub is about to refuse
 
-- **Problem:** after an XX handshake `connect()` returns before the hub has judged the client's key (`AsyncHiveMindTransport._attempt`, `src/thalovant/_hive.py`). Sends now wait for the verdict; `connect()`, `healthcheck()` and `doctor()` do not. Against a hub that refuses the key, `thalovant doctor` prints `connect: ok - connected and handshake completed` and exits 0, and `thalovant health` prints `ok` when the close has not arrived yet. `ask()` fails, but with the generic "transport stopped" text instead of `ThalovantClientKeyRejectedError`.
-- **Proposal:** have `doctor()` and the CLI `health` call `Link.settle()` after `connect()` and report the refusal by name; raise `Link.refusal()` from `ask()` when the link stopped under it. Leave plain `connect()` alone, or add `connect(confirmed=True)`, because waiting in every connect makes each first-contact question 750 ms slower.
-- **Impact:** low effort (the signal exists since this change). `doctor` is what a person runs when something is wrong, so a wrong `ok` there costs the most. Adds up to 750 ms to `doctor` and `health` on a link opened with XX.
+- **Problem:** after an XX handshake `connect()` returns before the hub has judged the client's key (`AsyncHiveMindTransport._attempt`, `src/thalovant/_hive.py`). Sends, `healthcheck()` and `doctor()` wait for the verdict; plain `connect()` does not, and `ask()` on a refused WebSocket link fails with "HiveMind transport stopped: ... closed (1008)" instead of `ThalovantClientKeyRejectedError`.
+- **Proposal:** raise `Link.refusal()` from `ask()` when the link stopped under it. Leave plain `connect()` alone or add `connect(confirmed=True)`: waiting in every connect makes each first-contact question 750 ms slower.
+- **Impact:** low effort (the signal exists). `ask()` already fails, so this only makes the message useful.
 
 ## An acceptance frame from the hub
 

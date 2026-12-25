@@ -915,12 +915,47 @@ class AsyncThalovantClient:
     disconnect = close
 
     async def healthcheck(self) -> ThalovantHealth:
-        """Connect if needed and return the transport health snapshot."""
+        """Connect if needed and return the health of a link the hub holds.
+
+        ``connect()`` returns when this side has finished the handshake; after
+        XX that is before the hub has judged it (see :meth:`emit`). So on a
+        WebSocket link just opened with XX this waits, at most the 750 ms of
+        the refusal window counted from the handshake, for the hub to send a
+        frame, keep the link that long, or close it. A link opened with KK,
+        one already past the window and HTTPS polling add no wait.
+
+        Raises :class:`ThalovantClientKeyRejectedError` or
+        :class:`ThalovantHubRefusedError` when the hub refused the link: that
+        is no state to poll again. A link that dropped any other way is in
+        the snapshot (``ok`` false, ``last_error``), as before. Over MQTT and
+        with a ``transport=`` of the caller's no refusal can be seen.
+        """
         await self.connect()
+        return await self._health_once_settled()
+
+    async def _health_once_settled(self) -> ThalovantHealth:
+        """The link's snapshot once the hub's verdict on it is in; raises the hub's refusal."""
+        try:
+            await self._link.settle()
+        except ThalovantHubRefusedError:
+            raise
+        except ThalovantConnectionError:
+            # A drop, or the caller closing: the snapshot says which state the link is in.
+            pass
         return self._link.healthcheck()
 
+    async def _settle_link(self) -> None:
+        """Wait for the hub's verdict on the link ``connect()`` just returned; see ``Link.settle``."""
+        await self._link.settle()
+
     async def doctor(self) -> ThalovantDoctorReport:
-        """Run identity, endpoint, connection, and transport diagnostics."""
+        """Run identity, endpoint, connection, and transport diagnostics.
+
+        The ``connect`` check passes only once the hub holds the session, as
+        :meth:`healthcheck` does: a hub that refused the link fails it, with
+        the refusal as its detail. That adds at most 750 ms, on a WebSocket
+        link just opened with XX.
+        """
         checks: list[ThalovantDoctorCheck] = []
 
         async def check(name: str, operation: Callable[[], Awaitable[str]]) -> None:
@@ -947,6 +982,9 @@ class AsyncThalovantClient:
 
         async def connect() -> str:
             await self.connect()
+            # The handshake ending here is not the hub accepting it; a hub
+            # that refuses this client's key closes a moment later.
+            await self._settle_link()
             return "connected and handshake completed"
 
         async def transport() -> str:
@@ -1479,7 +1517,8 @@ class AsyncThalovantClient:
         the way, and a refusal later than the window all look like success
         here; use :meth:`ask` when an answer matters. Over MQTT and with a
         ``transport=`` of the caller's there is no close to read, and
-        returning only means the event was written.
+        returning only means the event was written. The same holds when the
+        caller closes the client while this waits: it returns at once.
         """
         self._enter()
         if event_type != EVENT_RECOGNIZER_LOOP_UTTERANCE:
@@ -2393,11 +2432,20 @@ class AsyncThalovantClient:
         on a hub that accepts it is not delayed.
 
         A link the caller closes meanwhile ends the wait without an error:
-        that is not the hub's answer.
+        that is not the hub's answer, and the call then returns without the
+        hub having confirmed anything.
         """
         closes = self._caller_closes
+
+        async def write() -> Any:
+            # Counted from here: a retry in _with_reconnect closes the failed
+            # link through close() too, and that is not the caller ending it.
+            nonlocal closes
+            closes = self._caller_closes
+            return await operation()
+
         try:
-            result = await self._with_reconnect(operation)
+            result = await self._with_reconnect(write)
         except (ThalovantHubRefusedError, ThalovantHubKeyChangedError):
             raise
         except ThalovantConnectionError:
@@ -2734,12 +2782,21 @@ class ThalovantClient:
     disconnect = close
 
     def healthcheck(self) -> ThalovantHealth:
-        """Connect if needed and return the transport health snapshot."""
+        """Connect if needed and return the health of a link the hub holds.
+
+        Raises the hub's refusal instead of calling a refused link healthy;
+        the wait that takes and when it applies is in
+        :meth:`AsyncThalovantClient.healthcheck`.
+        """
         self.connect()
-        return self._core._link.healthcheck()
+        return self._run(self._core._health_once_settled())
 
     def doctor(self) -> ThalovantDoctorReport:
-        """Run identity, endpoint, connection, and transport diagnostics."""
+        """Run identity, endpoint, connection, and transport diagnostics.
+
+        A link the hub refused fails the ``connect`` check; see
+        :meth:`AsyncThalovantClient.doctor`.
+        """
         checks: list[ThalovantDoctorCheck] = []
 
         def check(name: str, operation: Callable[[], str]) -> None:
@@ -2774,6 +2831,7 @@ class ThalovantClient:
 
     def _doctor_connect(self) -> str:
         self.connect()
+        self._run(self._core._settle_link())
         return "connected and handshake completed"
 
     def _doctor_transport(self) -> str:

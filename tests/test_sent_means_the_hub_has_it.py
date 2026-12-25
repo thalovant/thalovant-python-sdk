@@ -283,6 +283,71 @@ def test_closing_the_client_ends_the_wait_without_an_error(tmp_path: Path) -> No
     asyncio.run(exercise())
 
 
+def test_a_refusal_after_a_second_dial_is_still_raised(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A first dial that fails is cleaned up through ``close()``; that is not the caller hanging up."""
+
+    async def exercise() -> int:
+        hub, identity = await _hub_that_pinned_another_key(tmp_path, code=1008, reads=2)
+        client = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "tool"))
+        dial = client.connect
+        dials = 0
+
+        async def first_dial_finds_nobody(*args: Any, **kwargs: Any) -> None:
+            nonlocal dials
+            dials += 1
+            if dials == 1:
+                raise ThalovantConnectionError("nobody answered the first dial")
+            await dial(*args, **kwargs)
+
+        monkeypatch.setattr(client, "connect", first_dial_finds_nobody)
+        try:
+            with pytest.raises(ThalovantClientKeyRejectedError):
+                await asyncio.wait_for(client.emit("ovos.utterance.handle", {"utterances": [UTTERANCE]}), 20)
+            return dials
+        finally:
+            await client.close()
+            await hub.stop()
+
+    assert asyncio.run(exercise()) == 2
+
+
+def test_a_window_that_runs_out_during_a_teardown_is_not_acceptance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A disconnect cancels the window's timer before its close is done; time passing then proves nothing."""
+
+    async def exercise() -> BaseException:
+        hub = FakeHub()
+        await hub.start()
+        client = AsyncThalovantClient(
+            hub.identity(hub.register()), noise_state_dir=str(tmp_path / "noise"), auto_reconnect=False
+        )
+        try:
+            await client.connect(timeout=10)
+            transport = _transport(client)
+            assert not transport.accepted.is_set()
+            close_carrier = transport._close_carrier_once
+
+            async def slow_close(carrier: Any, **kwargs: Any) -> None:
+                await asyncio.sleep(_hive.REFUSAL_SETTLE_MS / 1000 + 0.3)
+                await close_carrier(carrier, **kwargs)
+
+            monkeypatch.setattr(transport, "_close_carrier_once", slow_close)
+            waiting = asyncio.ensure_future(transport.settle())
+            await asyncio.sleep(0)
+            teardown = asyncio.ensure_future(transport._disconnect(retry_failed=False))
+            with pytest.raises(ThalovantConnectionError) as caught:
+                await asyncio.wait_for(waiting, 10)
+            await teardown
+            return caught.value
+        finally:
+            await client.close()
+            await hub.stop()
+
+    error = asyncio.run(exercise())
+    assert not isinstance(error, ThalovantHubRefusedError), repr(error)
+
+
 def test_over_https_the_refusal_is_raised_as_it_is(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """HTTPS answers each request, so connect() already knew; emit wrapped it in a transport failure."""
     hub = HttpsHub(tmp_path)
@@ -308,6 +373,146 @@ def test_over_https_the_refusal_is_raised_as_it_is(tmp_path: Path, monkeypatch: 
         hub.close()
     assert isinstance(error, ThalovantClientKeyRejectedError), repr(error)
     assert error.key_folder == str(tmp_path / "tool")
+
+
+# -- health and doctor: the same link, asked about instead of written to --------------
+
+
+async def _hub_that_refuses_from_afar(tmp_path: Path, *, code: int | None, reads: int) -> tuple[FakeHub, Any]:
+    """The same hub for a client that only waits: its close takes a moment to arrive."""
+    hub, identity = await _hub_that_pinned_another_key(tmp_path, code=code, reads=reads)
+    hub.key_refusal_delay = 0.2
+    return hub, identity
+
+
+@pytest.mark.parametrize("reads", [1, 0], ids=["close after connect() returned", "close as the handshake ends"])
+@pytest.mark.parametrize("code", [1008, None], ids=["closed with 1008", "closed with no status"])
+def test_healthcheck_raises_the_refusal_instead_of_a_healthy_link(tmp_path: Path, code: int | None, reads: int) -> None:
+    """``connect()`` had returned, so the snapshot said connected, handshake complete, ok."""
+
+    async def exercise() -> BaseException:
+        hub, identity = await _hub_that_refuses_from_afar(tmp_path, code=code, reads=reads)
+        client = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "tool"), auto_reconnect=False)
+        try:
+            with pytest.raises(ThalovantConnectionError) as caught:
+                await asyncio.wait_for(client.healthcheck(), 20)
+            return caught.value
+        finally:
+            await client.close()
+            await hub.stop()
+
+    error = asyncio.run(exercise())
+    assert isinstance(error, ThalovantClientKeyRejectedError), repr(error)
+    assert error.key_folder == str(tmp_path / "tool")
+
+
+def test_the_sync_healthcheck_and_doctor_say_it_too(tmp_path: Path) -> None:
+    hub = HubThread()
+    try:
+        _pair_another_program(hub, tmp_path, reads=1)
+        hub.hub.key_refusal_delay = 0.2
+        client = ThalovantClient(
+            hub.hub.identity(hub.hub.clients["hub-access"]), noise_state_dir=str(tmp_path / "tool"),
+            auto_reconnect=False,
+        )
+        try:
+            with pytest.raises(ThalovantClientKeyRejectedError):
+                client.healthcheck()
+            report = client.doctor()
+        finally:
+            client.close()
+    finally:
+        hub.close()
+    checks = {check.name: check for check in report.checks}
+    assert not report.ok
+    assert not checks["connect"].ok
+    assert checks["connect"].detail.startswith("The hub refused this client's Noise key")
+    assert "Re-pair, or share the key folder" in checks["connect"].detail
+    assert not checks["transport"].ok
+
+
+def test_doctor_fails_its_connect_check_on_a_refused_link(tmp_path: Path) -> None:
+    """It said ``connect: ok - connected and handshake completed`` and the report was ok."""
+
+    async def exercise() -> Any:
+        hub, identity = await _hub_that_refuses_from_afar(tmp_path, code=1008, reads=1)
+        client = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "tool"), auto_reconnect=False)
+        try:
+            return await asyncio.wait_for(client.doctor(), 30)
+        finally:
+            await client.close()
+            await hub.stop()
+
+    report = asyncio.run(exercise())
+    checks = {check.name: check for check in report.checks}
+    assert not report.ok
+    assert checks["identity"].ok and checks["endpoint"].ok
+    assert not checks["connect"].ok
+    assert checks["connect"].detail.startswith("The hub refused this client's Noise key")
+    assert str(tmp_path / "tool") in checks["connect"].detail
+    assert not checks["transport"].ok
+
+
+def test_a_first_healthcheck_waits_out_the_window_and_the_next_does_not(tmp_path: Path) -> None:
+    """First contact is XX and the hub is silent: the link is healthy once it was kept for the window."""
+
+    async def exercise() -> tuple[float, bool, bool, float, Any]:
+        hub = FakeHub()
+        await hub.start()
+        identity = hub.identity(hub.register())
+        first = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "noise"))
+        second = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "noise"))
+        try:
+            await first.connect(timeout=10)
+            connected = time.monotonic()
+            unsure = not _transport(first).accepted.is_set()
+            health = await asyncio.wait_for(first.healthcheck(), 20)
+            waited = time.monotonic() - connected
+            again = time.monotonic()
+            await asyncio.wait_for(first.healthcheck(), 20)
+            repeat = time.monotonic() - again
+            await first.close()
+            # The same key again is KK: the hub's answer was its acceptance.
+            await second.connect(timeout=10)
+            paired = _transport(second).accepted.is_set()
+            return waited, unsure, paired, repeat, health
+        finally:
+            await first.close()
+            await second.close()
+            await hub.stop()
+
+    waited, unsure, paired, repeat, health = asyncio.run(exercise())
+    assert unsure and paired
+    assert health.ok and health.connected and health.handshake_complete
+    assert waited >= _hive.REFUSAL_SETTLE_MS / 1000 - 0.1
+    assert repeat < _hive.REFUSAL_SETTLE_MS / 1000 / 2
+
+
+def test_healthcheck_does_not_call_a_drop_a_refusal_nor_healthy(tmp_path: Path) -> None:
+    """A hub in trouble (1011) right after the handshake: not ok, and not a verdict on the key."""
+
+    async def exercise() -> Any:
+        hub = FakeHub()
+        await hub.start()
+        hub.close_after_handshake = True
+        hub.close_after_handshake_code = 1011
+        client = AsyncThalovantClient(
+            hub.identity(hub.register()), noise_state_dir=str(tmp_path / "noise"), auto_reconnect=False
+        )
+        try:
+            return await asyncio.wait_for(client.healthcheck(), 20)
+        except ThalovantConnectionError as error:
+            return error
+        finally:
+            await client.close()
+            await hub.stop()
+
+    outcome = asyncio.run(exercise())
+    if isinstance(outcome, BaseException):
+        # The close won the race against connect(), which raised it as before.
+        assert not isinstance(outcome, ThalovantHubRefusedError), repr(outcome)
+    else:
+        assert not outcome.ok and not outcome.connected
 
 
 # -- the command line -----------------------------------------------------------------
@@ -432,3 +637,142 @@ def test_cli_json_reports_a_bad_argument_as_not_sent(
         "sent": False, "error": "ValueError", "message": "--data must be a JSON object",
     }
     assert printed.err == "thalovant: --data must be a JSON object\n"
+
+
+def test_cli_json_keeps_one_result_when_closing_fails(
+    hub: HubThread, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The send was confirmed and said so; a close that fails afterwards does not add a second verdict."""
+    identity = _identity_file(hub, tmp_path / "tool")
+    close = ThalovantClient.close
+
+    def close_then_fail(self: ThalovantClient, *args: Any, **kwargs: Any) -> None:
+        close(self, *args, **kwargs)
+        raise ThalovantConnectionError("the hub did not acknowledge the disconnect")
+
+    monkeypatch.setattr(ThalovantClient, "close", close_then_fail)
+
+    result = cli.main(["--identity", str(identity), "--json", *COMMANDS["emit"]])
+
+    printed = capsys.readouterr()
+    assert result == 1
+    assert json.loads(printed.out) == {"sent": True}
+    assert printed.err == "thalovant: the hub did not acknowledge the disconnect\n"
+
+
+DIAGNOSTICS = {"health": ["health"], "doctor": ["doctor"]}
+
+
+@pytest.mark.parametrize("reads", [1, 0], ids=["close after connect() returned", "close as the handshake ends"])
+def test_cli_health_says_failed_and_why_on_a_refused_link(
+    hub: HubThread, tmp_path: Path, capsys: pytest.CaptureFixture[str], reads: int
+) -> None:
+    """It printed ``ok`` and exited 0 when the close had not arrived yet."""
+    _pair_another_program(hub, tmp_path, reads=reads)
+    hub.hub.key_refusal_delay = 0.2
+    identity = _identity_file(hub, tmp_path / "tool")
+
+    result = cli.main(["--identity", str(identity), "health"])
+
+    printed = capsys.readouterr()
+    lines = printed.out.splitlines()
+    assert result == 1
+    assert lines[:4] == ["failed", "connected=False", "handshake_complete=False", "transport_alive=False"]
+    assert lines[4].startswith("last_error=The hub refused this client's Noise key")
+    assert str(tmp_path / "tool" / "hivemind") in lines[4]
+    assert "Re-pair, or share the key folder" in lines[4]
+    assert printed.err == ""
+
+
+@pytest.mark.parametrize("reads", [1, 0], ids=["close after connect() returned", "close as the handshake ends"])
+def test_cli_health_json_names_the_refusal(
+    hub: HubThread, tmp_path: Path, capsys: pytest.CaptureFixture[str], reads: int
+) -> None:
+    _pair_another_program(hub, tmp_path, reads=reads)
+    hub.hub.key_refusal_delay = 0.2
+    identity = _identity_file(hub, tmp_path / "tool")
+
+    result = cli.main(["--identity", str(identity), "--json", "health"])
+
+    said = json.loads(capsys.readouterr().out)
+    assert result == 1
+    assert said["ok"] is False and said["connected"] is False and said["handshake_complete"] is False
+    assert said["error"] == "ThalovantClientKeyRejectedError"
+    assert said["last_error"].startswith("The hub refused this client's Noise key")
+
+
+@pytest.mark.parametrize("reads", [1, 0], ids=["close after connect() returned", "close as the handshake ends"])
+@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
+def test_cli_doctor_fails_on_a_refused_link(
+    hub: HubThread, tmp_path: Path, capsys: pytest.CaptureFixture[str], reads: int, as_json: bool
+) -> None:
+    """It printed ``Thalovant doctor: ok`` with ``connect: ok - connected and handshake completed``."""
+    _pair_another_program(hub, tmp_path, reads=reads)
+    hub.hub.key_refusal_delay = 0.2
+    identity = _identity_file(hub, tmp_path / "tool")
+
+    result = cli.main(["--identity", str(identity), *(["--json"] if as_json else []), "doctor"])
+
+    printed = capsys.readouterr()
+    assert result == 1
+    assert printed.err == ""
+    if as_json:
+        said = json.loads(printed.out)
+        checks = {check["name"]: check for check in said["checks"]}
+        assert said["ok"] is False
+        assert checks["identity"]["ok"] and checks["endpoint"]["ok"]
+        assert checks["connect"]["ok"] is False
+        assert checks["connect"]["detail"].startswith("The hub refused this client's Noise key")
+    else:
+        lines = printed.out.splitlines()
+        assert lines[0] == "Thalovant doctor: failed"
+        connect = next(line for line in lines if line.startswith("- connect:"))
+        assert connect.startswith("- connect: failed")
+        assert "The hub refused this client's Noise key" in connect
+        assert "Re-pair, or share the key folder" in connect
+
+
+def test_cli_health_and_doctor_say_ok_as_before_when_the_hub_has_the_link(
+    hub: HubThread, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    identity = _identity_file(hub, tmp_path / "tool")
+
+    health = cli.main(["--identity", str(identity), "health"])
+    said_health = capsys.readouterr()
+    doctor = cli.main(["--identity", str(identity), "doctor"])
+    said_doctor = capsys.readouterr()
+    as_json = cli.main(["--identity", str(identity), "--json", "health"])
+    said_json = json.loads(capsys.readouterr().out)
+
+    assert (health, said_health.out, said_health.err) == (
+        0, "ok\nconnected=True\nhandshake_complete=True\ntransport_alive=True\n", "",
+    )
+    lines = said_doctor.out.splitlines()
+    assert doctor == 0 and said_doctor.err == ""
+    assert lines[0] == "Thalovant doctor: ok"
+    assert [line.split(":")[0] for line in lines[1:]] == ["- identity", "- endpoint", "- connect", "- transport"]
+    assert lines[3].endswith("- connected and handshake completed")
+    assert lines[4].endswith("- polling thread alive")
+    assert as_json == 0
+    assert sorted(said_json) == [
+        "connected", "connection", "handshake_complete", "last_error", "ok", "transport_alive",
+    ]
+    assert said_json["ok"] is True
+
+
+def test_cli_doctor_reports_a_hub_that_is_away(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The doctor opens the connection itself, so a failed dial is a failed check, not a bare error."""
+    gone = HubThread()
+    try:
+        identity = _identity_file(gone, tmp_path / "tool")
+    finally:
+        gone.close()
+
+    result = cli.main(["--identity", str(identity), "doctor"])
+
+    printed = capsys.readouterr()
+    lines = printed.out.splitlines()
+    assert result == 1
+    assert lines[0] == "Thalovant doctor: failed"
+    assert lines[1].startswith("- identity: ok") and lines[2].startswith("- endpoint: ok")
+    assert lines[3].startswith("- connect: failed")

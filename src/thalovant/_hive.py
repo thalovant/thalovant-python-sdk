@@ -749,14 +749,18 @@ class AsyncHiveMindTransport:
             try:
                 # The window's own timer sets ``accepted``; the timeout only
                 # keeps a session that somehow has none from waiting for ever.
-                done, _ = await asyncio.wait(
+                await asyncio.wait(
                     (accepted, stopped), timeout=REFUSAL_SETTLE_MS / 1000, return_when=asyncio.FIRST_COMPLETED
                 )
-                if accepted in done or not done:
-                    return
             finally:
                 accepted.cancel()
                 stopped.cancel()
+            # Only acceptance returns, and only of the session this call
+            # waited on. Running out of time is not acceptance: a disconnect
+            # cancels the window's timer and moves the generation on before
+            # its close is done, so time passing then proves nothing.
+            if generation == self._generation and self.accepted.is_set():
+                return
         if generation == self._generation and self.closed_refused:
             raise refusal_after_handshake(self)
         raise ThalovantConnectionError(

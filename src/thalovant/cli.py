@@ -16,7 +16,9 @@ from .control import (
     HubSkillOperation,
     ThalovantControlPlane,
 )
+from .errors import ThalovantHubRefusedError
 from .identity import ThalovantIdentity
+from .models import ThalovantHealth
 
 #: Environment variables the control-plane subcommands read when the matching
 #: option is not given. The names match the Node SDK and the MCP server.
@@ -25,6 +27,10 @@ API_TOKEN_ENV = "THALOVANT_API_TOKEN"
 
 #: The subcommands that send and wait for no answer; see ``_print_sent``.
 _SEND_COMMANDS = frozenset({"emit", "utter"})
+#: The subcommands whose answer is the connection itself. They open it
+#: themselves, so a hub that is away or refuses is their report, not a crash
+#: before they ran.
+_CONNECTION_COMMANDS = frozenset({"health", "doctor"})
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -37,15 +43,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             # file is loaded and no hub connection is opened.
             return int(args.handler(_control_plane_from_args(args), args))
         client = _client_from_args(args)
+        if args.command in _CONNECTION_COMMANDS:
+            try:
+                return int(args.handler(client, args))
+            finally:
+                client.close()
         with client:
             return int(args.handler(client, args))
     except KeyboardInterrupt:
         return 130
     except Exception as exc:  # noqa: BLE001 - the CLI prints any failure instead of a traceback
         print(f"thalovant: {exc}", file=sys.stderr)
-        if args.json and args.command in _SEND_COMMANDS:
+        if args.json and args.command in _SEND_COMMANDS and not getattr(args, "sent_reported", False):
             # A program reading stdout is told too, whether the failure was
             # the connection, the hub's refusal of it, or the send itself.
+            # Not after ``{"sent": true}``: closing the client can fail too,
+            # and stdout carries one result.
             print(json.dumps(
                 {"sent": False, "error": type(exc).__name__, "message": str(exc)}, sort_keys=True
             ))
@@ -206,9 +219,29 @@ def _client_from_args(args: argparse.Namespace) -> ThalovantClient:
 
 
 def _cmd_health(client: ThalovantClient, args: argparse.Namespace) -> int:
-    health = client.healthcheck()
+    """Print the link's health; a link the hub refused is ``failed``, with the refusal as the reason.
+
+    With ``--json`` the refusal's class is added as ``error``. The command
+    opens the connection itself and waits for the hub's verdict on it; see
+    :meth:`ThalovantClient.healthcheck`.
+    """
+    refusal: ThalovantHubRefusedError | None = None
+    try:
+        health = client.healthcheck()
+    except ThalovantHubRefusedError as exc:
+        refusal = exc
+        health = ThalovantHealth(
+            connected=False,
+            handshake_complete=False,
+            transport_alive=False,
+            last_error=str(exc),
+            connection=client.connection_info(),
+        )
     if args.json:
-        print(json.dumps(health.as_dict(), indent=2, sort_keys=True))
+        payload = health.as_dict()
+        if refusal is not None:
+            payload["error"] = type(refusal).__name__
+        print(json.dumps(payload, indent=2, sort_keys=True))
     else:
         print("ok" if health.ok else "failed")
         print(f"connected={health.connected}")
@@ -312,8 +345,12 @@ def _print_sent(args: argparse.Namespace) -> int:
     not mean the hub acted on it. With ``--json`` it is ``{"sent": true}``;
     a failure is ``{"sent": false, "error": <error class>, "message": <text>}``
     on stdout, next to the message :func:`main` prints on stderr, and exit 1.
+    Arguments argparse refuses (exit 2) and an interrupt (exit 130) print no
+    JSON. A failure to close the client after the send is reported on stderr
+    and by exit 1 only: stdout keeps the one result it already has.
     """
     print(json.dumps({"sent": True}) if args.json else "sent")
+    args.sent_reported = True
     return 0
 
 
