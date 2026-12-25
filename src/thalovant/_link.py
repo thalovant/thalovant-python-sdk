@@ -45,6 +45,9 @@ class Link(Protocol):
     async def disconnect(self) -> None: ...
     async def retire(self) -> None: ...
     async def probe(self, timeout: float | None) -> bool | None: ...
+    def verdict(self) -> Any: ...
+    def confirmed(self) -> bool | None: ...
+    async def settle(self, verdict: Any = None) -> None: ...
     def stopped(self) -> asyncio.Event | None: ...
     def last_error(self) -> BaseException | None: ...
     def connection_info(self) -> ThalovantConnectionInfo: ...
@@ -80,6 +83,20 @@ class NativeLink:
 
     async def probe(self, timeout: float | None) -> bool | None:
         return self.transport.is_connected()
+
+    def verdict(self) -> Any:
+        """The hub's verdict on the session last opened: held across a write, then given to settle()."""
+        return self.transport.verdict()
+
+    def confirmed(self) -> bool | None:
+        """Whether the hub is known to hold the session last opened."""
+        verdict = self.transport.verdict()
+        return verdict is not None and bool(verdict.accepted)
+
+    async def settle(self, verdict: Any = None) -> None:
+        """Wait until the hub is known to hold the session; raise if it ended first."""
+        await self.transport.settle(verdict)
+
 
     def stopped(self) -> asyncio.Event | None:
         return self.transport.stopped
@@ -187,6 +204,18 @@ class SyncLink:
             return bool(await wait_future(probe, timeout))
         except asyncio.TimeoutError:
             return None
+
+    def verdict(self) -> Any:
+        """None: a synchronous transport has no verdict to hold; see :meth:`settle`."""
+        return None
+
+    def confirmed(self) -> bool | None:
+        """None: not something a synchronous transport can say; see :meth:`settle`."""
+        return None
+
+    async def settle(self, verdict: Any = None) -> None:
+        """Nothing to wait for: a synchronous transport reports no close to tell a refusal by."""
+
 
     def stopped(self) -> asyncio.Event | None:
         return None

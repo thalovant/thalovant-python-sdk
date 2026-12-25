@@ -61,8 +61,8 @@ Common methods:
 
 - `connect()`
 - `close()` / `disconnect()`
-- `healthcheck() -> ThalovantHealth`
-- `doctor() -> ThalovantDoctorReport`
+- `healthcheck() -> ThalovantHealth`: connects if needed and waits for the hub's verdict on a new link (750 ms after an XX handshake on a silent WebSocket hub, longer only while a refusal is being delivered, else nothing). A link that looks up but could not be confirmed has `ok` false and says so in `last_error`. Raises `ThalovantClientKeyRejectedError` or `ThalovantHubRefusedError` when the hub refused the link; any other drop is in the snapshot (`ok` false).
+- `doctor() -> ThalovantDoctorReport`: its `connect` check fails on a link the hub refused, with the refusal as the detail.
 - `ask(text, timeout=12.0, lang="en-us", context=None, session_id=None, request_id=None, stt_lang=None, pipeline=None, location=None) -> ThalovantReply`
 - `send_utterance(text, lang="en-us", context=None, session_id=None, request_id=None)`
 - `send_action(payload, title=None, lang="en-us", context=None, session_id=None, request_id=None)`
@@ -73,6 +73,12 @@ Common methods:
 - `listen(event_name, timeout=None, max_events=None, predicate=None, context=None, session_id=None, request_id=None)`
 - `emit(event_type, data=None, context=None)`
 - `intents(languages=None, timeout=5.0, describe=True, fallback=True) -> HubIntentInventory`
+
+`emit`, `reply`, `send_utterance`, `send_action`, `send_code`, `propagate`,
+`escalate` and `broadcast` wait for no answer. They return once the message is
+written and the hub holds the session, and raise `ThalovantClientKeyRejectedError`
+or `ThalovantHubRefusedError` when the hub refused it. They do not say what the
+hub did with the message. See [Client](reference/client.md).
 
 `ask()` takes three hints a hub reads, merged into `context` by
 `request_context()`: `stt_lang`, the language a recogniser decided on, which

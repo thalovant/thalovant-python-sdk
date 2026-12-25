@@ -138,4 +138,5 @@ thalovant --identity _identity.json doctor
 ```
 
 `doctor` checks the identity, endpoint selection, authentication, handshake,
-and transport health.
+and transport health. It fails its `connect` check when the hub refused the
+connection, and says why.

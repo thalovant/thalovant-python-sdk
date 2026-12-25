@@ -831,7 +831,7 @@
       ]
     },
     "runtime": {
-      "description": "Runtime messages, correlation, lifecycle, Noise and inventory queries within each supported transport tier. A question (ask) asked while a link that was up is down, or whose link goes before the first byte of it is written, waits up to 6 s for the link (never past the caller's timeout) and is then sent; once any of it may have been written it is never sent again, a hub never reached is not waited for, and after one wait has run out the next question fails at once until a link is up again. For a managed ask with an implicit timeout, allow one extra 45 s only for thalovant.runtime.waiting with a matching request ID and context.thalovant_interim true before the reply. Never repeat the send or treat progress as speech. Explicit caller budgets and cancellation remain authoritative.",
+      "description": "Runtime messages, correlation, lifecycle, Noise and inventory queries within each supported transport tier. A question (ask) asked while a link that was up is down, or whose link goes before the first byte of it is written, waits up to 6 s for the link (never past the caller's timeout) and is then sent; once any of it may have been written it is never sent again, a hub never reached is not waited for, and after one wait has run out the next question fails at once until a link is up again. For a managed ask with an implicit timeout, allow one extra 45 s only for thalovant.runtime.waiting with a matching request ID and context.thalovant_interim true before the reply. Never repeat the send or treat progress as speech. Explicit caller budgets and cancellation remain authoritative. A send that waits for no answer (emit, reply, send_utterance, send_action, send_code, and the mesh sends propagate, escalate and broadcast) reports success only once the frame is written and the hub is known to hold the session. On a WebSocket that is known when the handshake was KK, when the hub has sent a frame that decrypts under the session's keys, or when the link is still up 750 ms after the handshake (the link-keeping settle window); until then the send, already written, waits for the first of those or the close. A close inside the window is raised from the send as the link-keeping verdict (client_key_rejected after XX, refused otherwise, a plain connection error for a close that is not a refusal), and so is a refusal found while connecting, never wrapped in a transport failure; the frame is never written again. Over HTTPS polling every request is answered, so nothing is waited for; over MQTT no refusal can be seen, and the same holds for a transport the caller supplies when the SDK has no close of it to read (Python wraps every transport= that is not its own in a link whose settle does nothing): there a send that returns says only that the frame was written. A link the caller closes during the wait ends it without an error. The health check and the diagnostics (healthcheck, doctor, and a command or tool that prints their result) wait for the same signals before they call a link connected: a link the hub refused is not healthy, the refusal is the reason given, and a retry loop built on the health check stops on it. A link that looks up while the hub's verdict on it could not be had (the wait failed, or a redial replaced the session that was waited on) is not reported healthy either: it is reported as connected and not confirmed. A redial made by the send's own retry is not the caller closing, and a wait that runs out while the link is being torn down is not acceptance. The link counts as still up at the window's end only after the reader has had its turn: a close that was waiting on the socket while the program held the event loop is never acceptance, and is judged as any close inside the window is: a refusal when the link-keeping rules class it as one (1000, 1005, 1008 before any authenticated hub frame), a plain connection error otherwise. The verdict belongs to the session it ended: it is raised to whoever waited on that session even when a redial or a disconnect has begun, a close by the caller does not hide a refusal already received, and a failure of a later dial is never given an earlier session's refusal. A send asks about the session it wrote on, held from before the write. A teardown wakes the wait when it starts, not when its cleanup is done, and only the caller's own close ends a wait quietly: the SDK's cleanup before a redial does not. A close the socket has received and not yet handed to the reader is neither acceptance nor a reason to give up on the verdict; the wait has an upper limit and reaching it is an error. Whether a refusal is client_key_rejected is decided by the handshake of the session it ended, not by the transport's state at the time it is read. A send that waits for no answer (emit, reply, send_utterance, send_action, send_code, and the mesh sends propagate, escalate and broadcast) reports success only once the frame is written and the hub is known to hold the session. On a WebSocket that is known when the handshake was KK, when the hub has sent a frame that decrypts under the session's keys, or when the link is still up 750 ms after the handshake (the link-keeping settle window); until then the send, already written, waits for the first of those or the close. A close inside the window is raised from the send as the link-keeping verdict (client_key_rejected after XX, refused otherwise, a plain connection error for a close that is not a refusal), and so is a refusal found while connecting, never wrapped in a transport failure; the frame is never written again. Over HTTPS polling every request is answered, so nothing is waited for; over MQTT no refusal can be seen. A link the caller closes during the wait ends it without an error. The health check and the diagnostics (healthcheck, doctor, and a command or tool that prints their result) wait for the same signals before they call a link connected: a link the hub refused is not healthy, the refusal is the reason given, and a retry loop built on the health check stops on it. A redial made by the send's own retry is not the caller closing, and a wait that runs out while the link is being torn down is not acceptance.",
       "files": [
         "src/thalovant/__init__.py",
         "src/thalovant/_aiohttp.py",
@@ -886,7 +886,8 @@
       },
       "tests": [
         "tests/test_public_conformance.py",
-        "tests/test_ask_windows.py"
+        "tests/test_ask_windows.py",
+        "tests/test_sent_means_the_hub_has_it.py"
       ],
       "vectors": [
         "reply-claim-vectors.json"
@@ -973,9 +974,9 @@
     "files": {
       "src/thalovant/__init__.py": "8826cb05dc286317defc61718fd820b1bdce92d7a881a85cc642b920bd5d0492",
       "src/thalovant/_aiohttp.py": "93ed34f126f21b53471c1938d2ef3961ae6077623d2387b7a924f349671953b6",
-      "src/thalovant/_hive.py": "ba0edf07308285d22fb46675bef3b75e0b30529948ff33e8c04e91393ff71d7d",
+      "src/thalovant/_hive.py": "b330e96fc3f209a7f78ba03babc778a890f0be4e241c0bcc64db326ad4b3b825",
       "src/thalovant/_language.py": "9db4ccbb14fcfce375ad8c1d4748d5b2fa49457a70e6fdfcafea417579ad0667",
-      "src/thalovant/_link.py": "1b483dfca852f73d1e1797cfc6f82bc9596952f2efe6dd865377026fbc902470",
+      "src/thalovant/_link.py": "ef5656fd9c8f5cc6ef797638d10550c4e60d1f12b90b5e3eab2a3fbcb81826c1",
       "src/thalovant/_loop.py": "88ad7c593f4bb548a74fcf09dcc2fc6ded4afdcfd0f61de5166a61bd885cfbbc",
       "src/thalovant/_loopback.py": "2399815a0844f6ef24a1ba3b978a65e581945ac61b64f561be59cd0e7bd185e3",
       "src/thalovant/_noise.py": "5a13e3309f84d6761218d46f0ddddaeff9436bd7030c98f36e74eb31e6efbbf6",
@@ -985,8 +986,8 @@
       "src/thalovant/_yaml.py": "14741e3d6aca4d2007eeff8f1d6f1816a38120f5728e8d1db728b493636dc0ff",
       "src/thalovant/agent.py": "1df7b0b39275054aa9c579bdac4e63a92cba3a6c6db80293b5117649060927b8",
       "src/thalovant/chat_apps.py": "64d0f88cfb0558fb582e5cdd52ef72c23a2e491df3f0407f05fb009a4cb8951b",
-      "src/thalovant/cli.py": "179e0f7022bbc249167fa3d2e4711fdb1dd05eb900ca2f6e4c729040628e7e37",
-      "src/thalovant/client.py": "7c47a0d8437f30a9cf137aaf90827846bbf3822dfde07db7849c6deddb98febe",
+      "src/thalovant/cli.py": "55fae44129a09e46705ff2cf48d6c7d38933d05e80b76a6d5bb9989690cbb483",
+      "src/thalovant/client.py": "61c30e924aacf0091266da24120fea3608eeee1dc8e284264b176bcb77d310ed",
       "src/thalovant/context.py": "5c6fd2ee632d3750f2a096581e0b40e9dffd63bf28f959248862279fd5db82ae",
       "src/thalovant/control.py": "279098d2e8e5c335abf7ded068026c541172c5ffff2b7488430dc0cc2bc9caeb",
       "src/thalovant/conversation.py": "251a1df57a55807df0ffb60f1919cf2e564d5d67d5650bb3a50161f2262529e6",
@@ -1062,7 +1063,8 @@
     "e1c20e173380b840e8f581b8d0e0abe001587e657086021020889de30d8edb5f",
     "1d789d9a59eaa6ab00e820e34ffaf8099d5f4376db46d113998e88fb7dba8f03",
     "74308d18b1bf2cec7f93133325c62b5076f53ddbc8c16c00f1d332d7ec34879d",
-    "3518b4993cd90d5e37c54bced7ac4e817c0da2f816111dbabd1633d050d24a4f"
+    "3518b4993cd90d5e37c54bced7ac4e817c0da2f816111dbabd1633d050d24a4f",
+    "3d1da709c8ed4b3bf79e808df8031e3def8ce26675e05f30e0f8c63571fbdd24"
   ],
   "schema_version": 1
 }

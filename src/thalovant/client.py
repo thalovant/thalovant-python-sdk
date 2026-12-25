@@ -24,6 +24,7 @@ import time
 import weakref
 from collections import OrderedDict, deque
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import (
     Any,
@@ -59,7 +60,8 @@ from .context import request_context
 from .conversation import AsyncThalovantConversation, ThalovantConversation
 from .errors import (
     ThalovantConnectionError,
-    ThalovantHubRefusedError,  # noqa: F401 - thalovant.client has always offered it
+    ThalovantHubKeyChangedError,
+    ThalovantHubRefusedError,
     ThalovantNoReplyError,
     ThalovantRuntimeError,
     ThalovantTimeoutError,
@@ -437,6 +439,8 @@ class AsyncThalovantClient:
         # Counts the caller's own close() calls, which end a question's wait;
         # the closes a retry makes itself do not.
         self._caller_closes = 0
+        #: How many of those were a send's own cleanup before a redial.
+        self._retry_closes = 0
         # Read from the caller's thread by the sync client, so guarded.
         self._reply_ids_lock = threading.Lock()
         self._active_reply_ids: set[tuple[str, str]] = set()
@@ -914,12 +918,75 @@ class AsyncThalovantClient:
     disconnect = close
 
     async def healthcheck(self) -> ThalovantHealth:
-        """Connect if needed and return the transport health snapshot."""
+        """Connect if needed and return the health of a link the hub holds.
+
+        ``connect()`` returns when this side has finished the handshake; after
+        XX that is before the hub has judged it (see :meth:`emit`). So on a
+        WebSocket link just opened with XX this waits, at most the 750 ms of
+        the refusal window counted from the handshake when the hub stays
+        silent, for the hub to send a frame, keep the link that long, or
+        close it. A close with no status is handed over by the socket only
+        when the hub ends the connection, and is waited for (ten seconds at
+        the very most). A link opened with KK, one already past the window
+        and HTTPS polling add no wait.
+
+        A link that looks up while the hub's verdict on it could not be had
+        is not ``ok``: ``last_error`` says it is not confirmed.
+
+        Raises :class:`ThalovantClientKeyRejectedError` or
+        :class:`ThalovantHubRefusedError` when the hub refused the link: that
+        is no state to poll again. A link that dropped any other way is in
+        the snapshot (``ok`` false, ``last_error``), as before. Over MQTT and
+        with a ``transport=`` of the caller's no refusal can be seen.
+        """
         await self.connect()
-        return self._link.healthcheck()
+        return self._confirmed_health(await self._settle_for_health())
+
+    async def _settle_for_health(self) -> ThalovantConnectionError | None:
+        """Wait for the hub's verdict on the link before its snapshot is taken.
+
+        Raises the hub's refusal. Returns why the verdict could not be had,
+        when it could not: a drop, the caller closing, a link opened on
+        another event loop.
+        """
+        try:
+            await self._link.settle()
+        except ThalovantHubRefusedError:
+            raise
+        except ThalovantConnectionError as unconfirmed:
+            return unconfirmed
+        return None
+
+    def _confirmed_health(self, unconfirmed: ThalovantConnectionError | None = None) -> ThalovantHealth:
+        """The link's snapshot, never ``ok`` for a session the hub has not confirmed.
+
+        A link that dropped says so itself. One that looks up while the hub's
+        verdict on it is not in (the wait failed for the reason given in
+        *unconfirmed*, or a redial has replaced the session that was waited
+        on) is reported as what it is: connected, and not confirmed, in
+        ``last_error``. The snapshot is taken first and the verdict read
+        after, so a session that replaces the one in the snapshot can only
+        make this say less, never more.
+        """
+        health = self._link.healthcheck()
+        if health.ok and self._link.confirmed() is False:
+            reason = str(unconfirmed) if unconfirmed is not None else "The hub has not confirmed this session yet."
+            return replace(health, last_error=reason)
+        return health
+
+    async def _settle_link(self) -> None:
+        """Wait for the hub's verdict on the link ``connect()`` just returned; see ``Link.settle``."""
+        await self._link.settle()
 
     async def doctor(self) -> ThalovantDoctorReport:
-        """Run identity, endpoint, connection, and transport diagnostics."""
+        """Run identity, endpoint, connection, and transport diagnostics.
+
+        The ``connect`` check passes only once the hub holds the session, as
+        :meth:`healthcheck` does: a hub that refused the link fails it, with
+        the refusal as its detail. That adds the wait :meth:`healthcheck`
+        describes, on a WebSocket link just opened with XX: 750 ms when the
+        hub stays silent.
+        """
         checks: list[ThalovantDoctorCheck] = []
 
         async def check(name: str, operation: Callable[[], Awaitable[str]]) -> None:
@@ -946,6 +1013,9 @@ class AsyncThalovantClient:
 
         async def connect() -> str:
             await self.connect()
+            # The handshake ending here is not the hub accepting it; a hub
+            # that refuses this client's key closes a moment later.
+            await self._settle_link()
             return "connected and handshake completed"
 
         async def transport() -> str:
@@ -1453,10 +1523,37 @@ class AsyncThalovantClient:
         data: dict[str, Any] | None = None,
         context: dict[str, Any] | None = None,
     ) -> Any:
-        """Emit a raw OVOS/HiveMind bus event."""
+        """Emit a raw OVOS/HiveMind bus event, without waiting for an answer to it.
+
+        Returning means two things: the event was written to the link in
+        full, and the hub holds the session it was written on. The second is
+        not a given on a link opened a moment ago -- after an XX handshake
+        (the first connection with a key, or a key the hub has not pinned)
+        the hub's refusal arrives only as a close, after this side is done.
+        So on a WebSocket whose hub has not answered under the session's keys
+        yet, this waits for the close or for the 750 ms in which a close is
+        still a refusal (``REFUSAL_SETTLE_MS``, counted from the end of the
+        handshake). A link past that, one the hub has spoken on, one opened
+        with KK, and HTTPS polling, where each send is answered, add no wait.
+
+        Raises :class:`ThalovantClientKeyRejectedError` when the hub refused
+        this client's key, :class:`ThalovantHubRefusedError` for any other
+        refusal of the credentials, and :class:`ThalovantConnectionError` when
+        the link ended otherwise before the hub confirmed the session; the
+        event did not reach the hub's bus in the first two cases and may not
+        have in the third. It is never written a second time.
+
+        What returning cannot say: what the hub did with the event. One it
+        drops or denies afterwards, a link that dies with the bytes still on
+        the way, and a refusal later than the window all look like success
+        here; use :meth:`ask` when an answer matters. Over MQTT and with a
+        ``transport=`` of the caller's there is no close to read, and
+        returning only means the event was written. The same holds when the
+        caller closes the client while this waits: it returns at once.
+        """
         self._enter()
         if event_type != EVENT_RECOGNIZER_LOOP_UTTERANCE:
-            return await self._with_reconnect(
+            return await self._publish(
                 lambda: self._link.emit_event(
                     event_type, data or {}, self._context_with_identity_metadata(context)
                 )
@@ -1482,7 +1579,7 @@ class AsyncThalovantClient:
                 event_type, data or {}, self._context_with_identity_metadata(context)
             )
 
-        return await self._with_reconnect(publish)
+        return await self._publish(publish)
 
     async def reply(
         self,
@@ -1552,7 +1649,7 @@ class AsyncThalovantClient:
         if not event_type or not event_type.strip():
             raise ValueError("A hive frame needs a non-empty event type.")
         self._enter()
-        return await self._with_reconnect(
+        return await self._publish(
             lambda: self._link.send_hive_frame(
                 kind, event_type.strip(), data or {}, self._context_with_identity_metadata(context)
             )
@@ -1567,7 +1664,10 @@ class AsyncThalovantClient:
         session_id: str | None = None,
         request_id: str | None = None,
     ) -> Any:
-        """Emit a text utterance without waiting for a spoken reply."""
+        """Emit a text utterance without waiting for a spoken reply.
+
+        Returning means what :meth:`AsyncThalovantClient.emit` returning means.
+        """
         prompt = text.strip()
         if not prompt:
             raise ValueError("send_utterance() requires a non-empty text prompt.")
@@ -2339,12 +2439,87 @@ class AsyncThalovantClient:
                 last_error = exc
                 if attempt + 1 >= attempts:
                     break
+                self._retry_closes += 1
                 await self.close()
             else:
                 # Publication can succeed remotely even if its local write
                 # reports a failure. Reconnect only before invoking it.
                 return await operation()
+        if isinstance(last_error, (ThalovantHubRefusedError, ThalovantHubKeyChangedError)):
+            # The hub's verdict on the credentials, or on its own key: said as
+            # it is, with what to do about it, not as a transport failure.
+            raise last_error
         raise ThalovantConnectionError("HiveMind transport failed before publication.") from last_error
+
+    async def _publish(self, operation: Callable[[], Awaitable[Any]]) -> Any:
+        """Connect, write one fire-and-forget frame, and wait for the hub to hold the session.
+
+        ``connect()`` returns once this side has finished the handshake. After
+        XX that is before the hub has judged the key and the password it was
+        shown last, and its refusal is a close that reaches this side after
+        the frame is already on the wire: nothing was sent that the hub read.
+        So the write is followed by :meth:`Link.settle`, which returns at once
+        on a link the hub is known to hold and otherwise waits for the hub's
+        close or the end of the refusal window. The frame goes out first, so
+        on a hub that accepts it is not delayed.
+
+        A link the caller closes meanwhile ends the wait without an error:
+        that is not the hub's answer, and the call then returns without the
+        hub having confirmed anything. A refusal the hub had already sent is
+        still raised: closing the client does not turn it into a success.
+        """
+        closes = self._closes_by_the_caller()
+        verdict: Any = None
+
+        async def write() -> Any:
+            # Both taken here, for the session connect() has just returned
+            # for: the closes counted from the write on, and the verdict of
+            # the session the frame goes out on. What the transport moves on
+            # to while the write or the wait is under way is another session.
+            nonlocal closes, verdict
+            closes = self._closes_by_the_caller()
+            verdict = self._link.verdict()
+            try:
+                return await operation()
+            except ThalovantHubRefusedError:
+                raise
+            except ThalovantConnectionError:
+                # The close that refuses the session can land between the
+                # handshake and the write: the same verdict, not "not
+                # connected". Asked of the session this write was for, and
+                # waited for when its reader is still taking the close in. A
+                # dial that never started (the retry loop's own failures)
+                # never gets here, so it is never given an earlier session's
+                # refusal.
+                if verdict is not None:
+                    try:
+                        await self._link.settle(verdict)
+                    except ThalovantHubRefusedError as refusal:
+                        raise refusal from None
+                    except ThalovantConnectionError:
+                        pass
+                raise
+
+        result = await self._with_reconnect(write)
+        try:
+            await self._link.settle(verdict)
+        except ThalovantHubRefusedError:
+            # The hub's verdict stands, whoever is closing the client meanwhile.
+            raise
+        except ThalovantConnectionError:
+            if self._closes_by_the_caller() != closes:
+                return result
+            raise
+        return result
+
+    def _closes_by_the_caller(self) -> int:
+        """How many times the caller has closed this client.
+
+        A send that redials closes the failed link through ``close()`` too
+        (``_with_reconnect``); that is the SDK cleaning up, and must not end
+        another send's wait as if the caller had hung up.
+        """
+        return self._caller_closes - self._retry_closes
 
     async def _raise_if_transport_stopped(self, timeout: float | None = None) -> None:
         state = await self._link.probe(timeout)
@@ -2665,12 +2840,24 @@ class ThalovantClient:
     disconnect = close
 
     def healthcheck(self) -> ThalovantHealth:
-        """Connect if needed and return the transport health snapshot."""
+        """Connect if needed and return the health of a link the hub holds.
+
+        Raises the hub's refusal instead of calling a refused link healthy;
+        the wait that takes and when it applies is in
+        :meth:`AsyncThalovantClient.healthcheck`.
+        """
         self.connect()
-        return self._core._link.healthcheck()
+        unconfirmed = self._run(self._core._settle_for_health())
+        # On the caller's thread, as always: a transport of the caller's own
+        # may block in its health check, or take a lock its delivery thread holds.
+        return self._core._confirmed_health(unconfirmed)
 
     def doctor(self) -> ThalovantDoctorReport:
-        """Run identity, endpoint, connection, and transport diagnostics."""
+        """Run identity, endpoint, connection, and transport diagnostics.
+
+        A link the hub refused fails the ``connect`` check; see
+        :meth:`AsyncThalovantClient.doctor`.
+        """
         checks: list[ThalovantDoctorCheck] = []
 
         def check(name: str, operation: Callable[[], str]) -> None:
@@ -2705,6 +2892,7 @@ class ThalovantClient:
 
     def _doctor_connect(self) -> str:
         self.connect()
+        self._run(self._core._settle_link())
         return "connected and handshake completed"
 
     def _doctor_transport(self) -> str:
@@ -2884,7 +3072,12 @@ class ThalovantClient:
         data: dict[str, Any] | None = None,
         context: dict[str, Any] | None = None,
     ) -> Any:
-        """Emit a raw OVOS/HiveMind bus event through the data plane."""
+        """Emit a raw OVOS/HiveMind bus event through the data plane.
+
+        Returns once the event is written and the hub holds the session, and
+        raises when the hub refused it; what that covers and what it cannot
+        is in :meth:`AsyncThalovantClient.emit`.
+        """
         return self._run(self._core.emit(event_type, data, context))
 
     def reply(
@@ -2915,7 +3108,10 @@ class ThalovantClient:
         session_id: str | None = None,
         request_id: str | None = None,
     ) -> Any:
-        """Emit a text utterance without waiting for a spoken reply."""
+        """Emit a text utterance without waiting for a spoken reply.
+
+        Returning means what :meth:`AsyncThalovantClient.emit` returning means.
+        """
         return self._run(
             self._core.send_utterance(
                 text, lang=lang, context=context, session_id=session_id, request_id=request_id

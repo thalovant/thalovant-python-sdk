@@ -39,7 +39,22 @@ thalovant --identity _identity.json doctor
 thalovant --identity _identity.json --json doctor
 ```
 
-Runs identity, endpoint, connect, handshake, and transport checks.
+Runs identity, endpoint, connect, handshake, and transport checks. Exit 0 when
+all pass, 1 otherwise.
+
+`connect` passes only once the hub holds the session. A hub that refused this
+client's key fails it, and the refusal is the detail:
+
+```text
+Thalovant doctor: failed
+- identity: ok (0 ms) - site_id=...
+- endpoint: ok (0 ms) - https://...
+- connect: failed (391 ms) - The hub refused this client's Noise key: ... Re-pair, or share the key folder: ...
+- transport: failed (144 ms) - The hub refused this client's Noise key: ...
+```
+
+`doctor` opens the connection itself, so a hub that is away shows as a failed
+`connect` check in the report.
 
 ### `health`
 
@@ -47,7 +62,14 @@ Runs identity, endpoint, connect, handshake, and transport checks.
 thalovant --identity _identity.json health
 ```
 
-Checks the live transport state.
+Checks the live transport state. Prints `ok` and exits 0 only for a link the
+hub holds. A link the hub refused prints `failed` with the refusal as
+`last_error` and exits 1; `--json` adds `"error"` with the refusal's class
+(`ThalovantClientKeyRejectedError` or `ThalovantHubRefusedError`).
+
+`health` and `doctor` take up to 0.75 s longer the first time a key is used
+against a hub, for the same reason as `utter` and `emit`: see
+[What `sent` means](#what-sent-means). Later runs are not slower.
 
 ### `ask`
 
@@ -82,7 +104,8 @@ and says so, and so does a hub that simply never answers the listing.
 thalovant --identity _identity.json utter "Turn on the lights"
 ```
 
-Sends an utterance without waiting for a reply.
+Sends an utterance without waiting for a reply, prints `sent` and exits 0.
+See [What `sent` means](#what-sent-means).
 
 ### `listen`
 
@@ -123,4 +146,39 @@ thalovant --identity _identity.json emit recognizer_loop:utterance \
   --context '{"source":"demo"}'
 ```
 
-Emits a raw OVOS/HiveMind event.
+Emits a raw OVOS/HiveMind event, prints `sent` and exits 0. See
+[What `sent` means](#what-sent-means).
+
+### What `sent` means
+
+`utter` and `emit` wait for no answer, so `sent` says less than it reads:
+
+- **It does not mean the hub acted on the message.** A hub can take an event
+  and drop it: no skill handles it, or its policy does not let this
+  connection publish that type. Use `ask` when the answer matters.
+- **Over MQTT a refusal cannot be seen.** A broker relays no close, so `sent`
+  there means only that the message was published.
+- It does mean the message was written to the link in full and the hub holds
+  the session: it accepted this client's key and password.
+
+When the hub refused the connection the command prints the reason on stderr
+and exits 1. The usual one is a key the hub did not pin, after an identity
+file was copied without the `hivemind` folder beside it:
+
+```text
+thalovant: The hub refused this client's Noise key: it pinned a different key
+for this connection when it first connected. This client's key is in ...
+Re-pair, or share the key folder: ...
+```
+
+With `--json`, `utter` and `emit` print `{"sent": true}`, or on a failure
+`{"error": "ThalovantClientKeyRejectedError", "message": "...", "sent": false}`
+on stdout, next to the line on stderr. Three cases print no JSON: arguments the
+command line refuses (exit 2, usage on stderr), an interrupt (exit 130), and a
+failure to close the connection after `{"sent": true}` was printed (exit 1, the
+error on stderr; stdout keeps its one result).
+
+The first `utter` or `emit` with a new key takes up to 0.75 s longer than the
+later ones. On first contact the hub answers a key it accepts with silence and
+one it refuses by closing, so the command waits out the time in which a close
+is still a refusal. The message itself is not held back.
