@@ -249,9 +249,7 @@ class ThalovantIdentity:
             "site_id",
             aliases=("siteId", "site", "client_id", "clientId"),
         )
-        default_port = _int_value(
-            values, "default_port", aliases=("defaultPort", "port", "hub_http_port")
-        )
+        default_port = _port_value(values)
         default_path = _optional_string(
             values,
             "default_path",
@@ -487,6 +485,13 @@ def _int_value(
         raise ThalovantIdentityError(
             f"Identity field must be an integer: {accepted}"
         ) from exc
+
+
+def _port_value(values: Mapping[str, Any]) -> int | None:
+    """The port under the first of its spellings that holds one: an empty one hides no other."""
+    names = ("default_port", "defaultPort", "port", "hub_http_port")
+    name = next((name for name in names if values.get(name) not in (None, "")), names[0])
+    return _int_value(values, name, aliases=tuple(other for other in names if other != name))
 
 
 def _bool_value(

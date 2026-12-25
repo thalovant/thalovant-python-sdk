@@ -27,6 +27,14 @@ class _NotSentError(ThalovantConnectionError):
     """
 
 
+class _TooLateError(_NotSentError):
+    """A question whose time ran out before its first byte, on a link that is still up.
+
+    Raised instead of writing it. It says nothing about the link, which stays
+    open for whoever else uses it.
+    """
+
+
 class ThalovantTimeoutError(ThalovantError):
     """Raised when a hub does not answer before the configured timeout."""
 

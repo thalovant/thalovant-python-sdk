@@ -169,6 +169,16 @@ def test_identity_default_port_is_5679_and_every_spelling_is_read():
         assert ThalovantIdentity.from_mapping({**base, name: 5681}).default_port == 5681, name
 
 
+@pytest.mark.parametrize("empty", [None, ""])
+def test_an_empty_port_does_not_hide_the_port_under_another_name(empty):
+    base = {"key": "key", "password": "password", "site": "site", "host": "http://hub.local"}
+    names = ("default_port", "defaultPort", "port", "hub_http_port")
+    for index, name in enumerate(names):
+        values = {**base, **dict.fromkeys(names[:index], empty), name: 5681}
+        assert ThalovantIdentity.from_mapping(values).default_port == 5681, name
+    assert ThalovantIdentity.from_mapping({**base, **dict.fromkeys(names, empty)}).default_port == 5679
+
+
 def test_identity_supports_reverse_proxy_path():
     identity = ThalovantIdentity.from_mapping(
         {
@@ -525,9 +535,26 @@ def test_identity_repr_hides_userinfo_of_default_master():
         ("mqtt:zoé@example.com", "mqtt:zoé@example.com"),
         ("https:host/a@b", "https:host/a@b"),
         ("hub.example.com", "hub.example.com"),
+        # Control characters before the URL: a URL reader skips them.
+        ("\0https:zoé:pw@host", "\0https:host"),
+        ("\0\x0c\x1b https:/zoé:pw@host/x", "\0\x0c\x1b https:/host/x"),
+        ("\0https://zoé:pw@[::1/hive", "\0https://[::1/hive"),
+        ("\0mqtt:zoé@example.com", "\0mqtt:zoé@example.com"),
+        ("\0note: zoé@example.com", "\0note: zoé@example.com"),
+        ("see \0https:zoé@example.com", "see \0https:zoé@example.com"),
     ],
 )
 def test_redact_credentials_handles_single_slash_and_backslash_forms(value, expected):
     from thalovant.protocols import _redact_credentials
 
     assert _redact_credentials(value) == expected
+
+
+@pytest.mark.parametrize("lead", ["\0", "\x0c", "\0\x01\x1b ", "\t\0"])
+@pytest.mark.parametrize("url", ["https://{}host/x", "https:{}host/x", "//{}host/x", "ht\ttps:/{}host/x"])
+def test_leading_control_characters_do_not_hide_the_userinfo(lead, url):
+    from thalovant.protocols import _redact_credentials
+
+    shown = _redact_credentials(lead + url.format("zoé:sentinel-pw@"))
+    assert "sentinel-pw" not in shown and "zoé" not in shown
+    assert shown.endswith("host/x")

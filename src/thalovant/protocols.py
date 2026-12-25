@@ -336,14 +336,16 @@ def _coerce_scheme(value: str, replacements: Mapping[str, str]) -> str:
     return value
 
 
-_USERINFO = re.compile(r"^((?:[A-Za-z][A-Za-z0-9+.-]*:)?//)[^/?#]*@")
+# A URL reader skips control characters and spaces before a URL.
+_LEAD = r"[\x00-\x20\s]*"
+_USERINFO = re.compile(rf"^({_LEAD}(?:[A-Za-z][A-Za-z0-9+.-]*:)?//)[^/?#]*@")
 
 
 _URL_CONTROL_CHARACTERS = {ord(character): None for character in "\t\r\n"}
 # A special scheme needs no slash: ``https:user:pw@host`` is ``https://user:pw@host``
 # to a URL reader. Any other scheme needs at least one slash or backslash.
 _SLASHLESS_USERINFO = re.compile(
-    r"^(\s*(?:(?:https?|wss?|ftp|file):[/\\]*|[A-Za-z][A-Za-z0-9+.\-]*:[/\\]+))[^/\\?#]*@",
+    rf"^({_LEAD}(?:(?:https?|wss?|ftp|file):[/\\]*|[A-Za-z][A-Za-z0-9+.\-]*:[/\\]+))[^/\\?#]*@",
     re.IGNORECASE,
 )
 
@@ -355,7 +357,8 @@ def _redact_credentials(value: str | None) -> str:
     written: an IPv6 address keeps its brackets, a port that is no number and an
     empty host do not raise, and ``user:pw@:8443`` loses ``user:pw@`` too. A value
     that does not parse as a URL loses everything between ``//`` and the last ``@``
-    of its authority. The query and the fragment are kept as written.
+    of its authority. Control characters before the URL do not hide it. The query
+    and the fragment are kept as written.
     """
     if not value:
         return ""

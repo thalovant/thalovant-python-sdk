@@ -4,6 +4,27 @@ Known issues, technical debt and security findings for `thalovant` (the Python S
 
 Test run behind this file: `python -m pytest -q` on Python 3.12, 1828 passed, 1 skipped (branch `feature/intercom-v1`, final-API round, 2026-11-11). `ruff`, `mypy` and `scripts/check-sdk-parity.py` also pass. (The 0.11.0 round before it: 1621 passed, 1 skipped.)
 
+## 2026-12-25: review comments left open on merged pull requests
+
+Twenty-two open comments from pull requests 121 to 131 were read against `main`. Fixed here:
+
+- **A question could be written after its time.** `AsyncThalovantClient._query_reserved` checked the time before `AsyncHiveMindTransport._send` waited for the send lock. `SendGate` (`src/thalovant/_question.py`) is asked again under the lock, before the message is sealed. The same wait, when it ran out, retired the link under the message being written (`_connect`); the question is now withdrawn alone. Tests: `test_a_question_behind_another_message_is_not_written_after_its_timeout`, `test_a_question_given_up_while_it_stands_in_line_is_withdrawn`, `test_a_question_that_times_out_in_line_does_not_drop_the_sessions_link`.
+- **The window started again in the client.** `HubSession._client_for_question` and `AsyncHubSession._link_for_question` passed on the time left but not the window. `AskBudget.window` carries it. Tests: `test_the_window_a_session_opened_goes_on_in_the_client`, `test_nothing_is_written_after_the_window_a_session_handed_over`, `test_a_window_the_client_spent_is_not_opened_again_by_the_session`.
+- **Closing the old link had the caller's whole timeout**, not the window's (`_ask_reserved`). Test: `test_retiring_the_old_link_does_not_outlast_the_window`.
+- **A session failed a question whose link closed before the first byte** when its client had `auto_reconnect=False`. Tests: `test_an_async_session_sends_a_question_whose_link_died_before_its_first_byte`, `test_a_session_sends_a_question_whose_link_died_before_its_first_byte`; `test_a_session_never_sends_again_what_the_hub_received` holds the other side.
+- **A wait that expired could take back the proof a newer link had given** (`_link_proven`). It now compares when the window opened with when a link last came up. Tests: `test_a_wait_that_expires_as_the_link_comes_back_leaves_it_proven`, `test_a_client_that_reconnected_in_the_window_stays_proven`.
+- **A `HubSession` question did not count its wait for another call, nor the closing of a dead link found before it was asked.** Tests: `test_a_wait_behind_another_call_is_taken_out_of_the_questions_timeout`, `test_a_dead_link_that_is_slow_to_close_is_not_the_questions_time`.
+- **Redaction**: control characters before a URL (`_redact_credentials`, `src/thalovant/protocols.py`), and a second, weaker reader for hub and client maps (`_without_url_userinfo`, `src/thalovant/control.py`), which now uses the first. With it the trade-off noted below for 2026-12-15 holds in those maps too, as that note already said. Tests: `tests/test_identity.py::test_leading_control_characters_do_not_hide_the_userinfo`, `tests/test_control.py::test_a_url_in_a_hub_or_client_map_is_cut_as_an_endpoint_is`.
+- **An empty port hid the port under another name** (`_port_value`, `src/thalovant/identity.py`). Test: `tests/test_identity.py::test_an_empty_port_does_not_hide_the_port_under_another_name`.
+
+Still open:
+
+- When a question already sent fails, `HubSession._drop` closes the link before the error is raised. On a link that has gone silent the WebSocket close handshake takes up to 8 s (`ws_close`), on top of the question's `timeout`. Read from the code, not measured.
+- A message whose writing has begun when the time runs out is finished or fails by itself, and the link is retired, as before.
+- With a `transport=` of the caller's own the time is checked when the call to it starts. What waits inside it is not seen.
+- `ThalovantIdentity.as_dict()` redacts `metadata` by key name only: a URL with `user:password@` under an ordinary key stays. Not changed here.
+- **Dependabot does not propose cryptography 49 or later, security fixes included** (`.github/dependabot.yml`), and that is kept. Those versions have no Intel Mac wheel, so such a proposal could not be merged: it would make the SDK uninstallable there. Ignoring by `update-types` instead spares security updates, but Dependabot applies it only where it knows the current version, and a range without a lock file gives none, so the wrong routine proposals (#120) would come back. Advisories still arrive as alerts, and the `dependency-audit` CI job runs `pip-audit` on every pull request.
+
 ## 2026-12-24: fixed: `emit`, `utter`, `doctor` and `health` reported success on a link the hub refused
 
 Test run behind this entry: `python -m pytest -q` on Python 3.12, 2025 passed, 1 skipped. `ruff check src tests scripts`, `mypy` (strict) and `scripts/check-sdk-parity.py` pass. No real hub was contacted: the refusal is reproduced with `FakeHub.key_refusal_code`, `key_refusal_reads` and `key_refusal_delay` (`tests/fake_hub.py`), which make the in-process hub read the client's frames and then close, as hivemind-core 5.3.17a1 does when a client's Noise key contradicts the pinned one.
@@ -47,7 +68,7 @@ Redaction runs on every string a hub or client map holds, so plain text that sta
 - `ThalovantIdentity` (`src/thalovant/identity.py`) marked only `access_key`, `password` and `metadata` `repr=False`; `default_master` was printed as written, so `print(identity)` or `log.debug("%r", identity)` leaked a password embedded in the hub URL while the docstring said `repr()` hides secrets. `as_dict()` already redacted it. Now `__repr__` redacts it.
 - `_redact_credentials` (`src/thalovant/protocols.py`) left `https:/user:pw@host` and `https:\\user:pw@host` untouched (`urlsplit` finds no authority in them). It strips them now.
 - Tests: `tests/test_identity.py::test_identity_repr_hides_userinfo_of_default_master`, `::test_redact_credentials_handles_single_slash_and_backslash_forms`.
-- Fixed 2026-12-15: the default port is 5679 in every SDK when an identity file has no `default_port` (Rust was 443), and every SDK reads `default_port`, `defaultPort`, `port` and `hub_http_port` (Python lacked `defaultPort`, Rust lacked `hub_http_port`). The sign-in flow writes `default_port: 443` explicitly, so real hubs are unaffected. Reported by Akrem Ziani ([@akremziani](https://github.com/akremziani)).
+- Fixed 2026-12-15: the default port is 5679 in every SDK when an identity file has no `default_port` (Rust was 443), and every SDK reads `default_port`, `defaultPort`, `port` and `hub_http_port` (Python lacked `defaultPort`, Rust lacked `hub_http_port`). The sign-in flow writes `default_port: 443` explicitly, so real hubs are unaffected. (Corrected 2026-12-25: only when the API's answer has no `initial_identify`. With one, the port is the one in it, and 5679 when it names none (`create_client_identity`, `src/thalovant/control.py`). Whether real hubs name it was not checked.) Reported by Akrem Ziani ([@akremziani](https://github.com/akremziani)).
 
 ## 2026-12-14: fixed (CodeRabbit, PR 124): `_redact_credentials` rebuilt the host; README "safe to log"
 
