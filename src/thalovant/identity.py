@@ -488,10 +488,12 @@ def _int_value(
 
 
 def _port_value(values: Mapping[str, Any]) -> int | None:
-    """The port under the first of its spellings that holds one: an empty one hides no other."""
-    names = ("default_port", "defaultPort", "port", "hub_http_port")
-    name = next((name for name in names if values.get(name) not in (None, "")), names[0])
-    return _int_value(values, name, aliases=tuple(other for other in names if other != name))
+    """The port under the first of its spellings that holds one: a blank one hides no other."""
+    for name in ("default_port", "defaultPort", "port", "hub_http_port"):
+        value = values.get(name)
+        if value is not None and str(value).strip():
+            return _int_value(values, name)
+    return None
 
 
 def _bool_value(
