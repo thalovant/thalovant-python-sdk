@@ -542,9 +542,33 @@ def test_bootstrap_result_default_as_dict_strips_url_userinfo():
     assert shown["selected_endpoint"] == "wss://hub.example.invalid:8443/hive"
     assert shown["hub"]["endpoints"]["list"] == ["wss://hub.example.invalid:8443/hive", "plain text with @ sign"]
     assert shown["client"]["status"]["url"] == "https://example.invalid/x?y=1#z"
-    assert shown["hub"]["broken"] == "wss://[::1@x"  # not a URL that parses: kept as it is
+    assert shown["hub"]["broken"] == "wss://x"  # does not parse: cut up to the @, as an endpoint is
     full = shaped.as_dict(include_secrets=True)
     assert full["selected_endpoint"] == leaked and full["hub"] is shaped.hub
+
+
+def test_printing_a_bootstrap_result_shows_no_url_userinfo():
+    from thalovant.control import BootstrapIdentityResult, SelectedHubEndpoint
+
+    _, result, _ = _bootstrap_mqtt_result()
+    leaked = "wss://zoe.berube:synthetic-pass@hub.example.invalid:8443/hive"
+    selected = SelectedHubEndpoint(protocol="wss", endpoint=leaked)
+    shaped = BootstrapIdentityResult(
+        identity=result.identity,
+        hub={"id": "hub-1", "endpoints": {"wss": leaked, "list": [leaked]}},
+        client={"id": "client-not-printed"},
+        endpoint=selected,
+    )
+
+    for text in (repr(shaped), str(shaped), f"{shaped}", repr([shaped]), repr(selected), str(selected)):
+        assert "synthetic-pass" not in text and "zoe.berube" not in text
+        assert "client-not-printed" not in text
+        assert "wss://hub.example.invalid:8443/hive" in text
+    assert repr(selected) == "SelectedHubEndpoint(protocol='wss', endpoint='wss://hub.example.invalid:8443/hive')"
+    assert repr(shaped).startswith("BootstrapIdentityResult(identity=ThalovantIdentity(")
+    assert repr(shaped).endswith("operation=None, replayed=False)")
+    # Only the printed form changes: the values are kept for the caller to use.
+    assert shaped.hub["endpoints"]["wss"] == leaked and selected.endpoint == leaked
 
 
 def test_bootstrap_default_as_dict_strips_scheme_less_and_default_master_userinfo():
@@ -568,6 +592,33 @@ def test_bootstrap_default_as_dict_strips_scheme_less_and_default_master_userinf
     assert shown["identity"]["default_master"] == "https://hub.example.invalid"
     full = shaped.as_dict(include_secrets=True)
     assert full["identity"]["default_master"] == master
+
+
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        ("\0//zoe.berube:synthetic-pass@example.invalid/x", "example.invalid/x"),
+        ("\0https:zoe.berube:synthetic-pass@example.invalid/x", "https:example.invalid/x"),
+        ("https:/zoe.berube:synthetic-pass@example.invalid/x", "https:/example.invalid/x"),
+        ("https://zoe.berube:synthetic-pass@[::1/x", "https://[::1/x"),
+        ("write to zoe.berube@example.invalid", "write to zoe.berube@example.invalid"),
+        ("note: zoe.berube@example.invalid", "note: zoe.berube@example.invalid"),
+    ],
+)
+def test_a_url_in_a_hub_or_client_map_is_cut_as_an_endpoint_is(written, shown):
+    from thalovant.control import BootstrapIdentityResult
+
+    _, result, _ = _bootstrap_mqtt_result()
+    shaped = BootstrapIdentityResult(
+        identity=result.identity, hub={"id": "hub-1", "ref": written},
+        client={"id": "c-1", "spec": {"refs": [written]}}, endpoint=None,
+    )
+
+    summary = shaped.as_dict()
+
+    assert "synthetic-pass" not in json.dumps(summary)
+    for value in (summary["hub"]["ref"], summary["client"]["spec"]["refs"][0]):
+        assert value.endswith(shown)
 
 
 @pytest.mark.parametrize(

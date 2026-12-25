@@ -26,6 +26,7 @@ from typing import Any, Callable, Protocol
 
 from ._hive import AsyncHiveMindTransport
 from ._loop import OffLoop, in_thread, on_loop_thread, wait_future
+from ._question import SEND_GATE
 from .models import ThalovantConnectionInfo, ThalovantHealth
 
 __all__ = ["Link", "NativeLink", "SyncLink", "link_for"]
@@ -171,6 +172,19 @@ class _Registration:
 
 def _nothing(_message: Any) -> None:
     return None
+
+
+def _admitted(send: Callable[..., Any]) -> Callable[..., Any]:
+    """*send*, asking the gate of the question being sent right before it starts."""
+    gate = SEND_GATE.get()
+    if gate is None:
+        return send
+
+    def admitted(*args: Any, **kwargs: Any) -> Any:
+        gate.admit()
+        return send(*args, **kwargs)
+
+    return admitted
 
 
 class SyncLink:
@@ -382,10 +396,10 @@ class SyncLink:
                 self._call(remove, channel, name, entry.target)
 
     async def emit_event(self, event_type: str, data: dict[str, Any], context: dict[str, Any]) -> Any:
-        return await in_thread(self.transport.emit_event, event_type, data, context)
+        return await in_thread(_admitted(self.transport.emit_event), event_type, data, context)
 
     async def send_hive_message(self, message: dict[str, Any], *, encrypt: bool = True) -> Any:
-        send = self.transport.send_hive_message
+        send = _admitted(self.transport.send_hive_message)
         return await in_thread(lambda: send(message, encrypt=encrypt))
 
     async def send_hive_frame(

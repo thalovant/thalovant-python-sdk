@@ -121,6 +121,7 @@ from .protocols import (
     SelectedHubEndpoint,
     endpoint_from_domain,
     select_data_plane_endpoint,
+    _redact_credentials,
 )
 from ._version import USER_AGENT
 
@@ -493,6 +494,15 @@ class BootstrapIdentityResult:
     #: this is always ``False`` on a result you hold.
     replayed: bool = False
 
+    def __repr__(self) -> str:
+        """A log-safe form: no ``client``, and no ``user:password@`` in a URL of ``hub`` or ``endpoint``."""
+
+        return (
+            f"{type(self).__name__}(identity={self.identity!r}, "
+            f"hub={_without_url_userinfo(self.hub)!r}, endpoint={self.endpoint!r}, "
+            f"operation={self.operation!r}, replayed={self.replayed!r})"
+        )
+
     @property
     def serves(self) -> dict[str, Any] | None:
         """What a new link will serve: ``devices`` (``id``, ``name``, ``connection_type``, ``active``), ``count`` and ``warning``.
@@ -564,20 +574,12 @@ class BootstrapIdentityResult:
 def _without_url_userinfo(value: Any) -> Any:
     """*value* with ``user:password@`` taken out of every URL string in it, at any depth.
 
-    A URL is a string with a scheme (``https://user:pw@host``) or a
-    scheme-less network-path reference (``//user:pw@host``). A string that is
-    not a URL with userinfo, or does not parse, is kept as it is.
+    A string is read as :func:`_redact_credentials` reads an endpoint, so the
+    same URL is not cut in one field and kept in another. One with no userinfo
+    is kept as it is.
     """
     if isinstance(value, str):
-        if "@" not in value or ("://" not in value and not value.startswith("//")):
-            return value
-        try:
-            parts = urlsplit(value)
-        except ValueError:
-            return value
-        if "@" not in parts.netloc:
-            return value
-        return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
+        return _redact_credentials(value) if "@" in value else value
     if isinstance(value, Mapping):
         return {key: _without_url_userinfo(item) for key, item in value.items()}
     if isinstance(value, list):

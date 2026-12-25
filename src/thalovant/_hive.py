@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING
 
 from . import _aiohttp
 from ._loop import OffLoop, spawn
+from ._question import SEND_GATE, SendGate
 from ._wire import BusMessage, HiveMessage, binary_kind_name
 from .errors import (
     ThalovantClientKeyRejectedError,
@@ -1110,19 +1111,32 @@ class AsyncHiveMindTransport:
         # the lock the write is shielded: a caller cancelled half-way must not
         # leave half a chunked message on the wire, or the next sender's frames
         # out of nonce order.
-        await lock.acquire()
-        write = asyncio.ensure_future(self._write(carrier, protocol, message, lock))
+        gate = SEND_GATE.get()
+        if gate is None:
+            await lock.acquire()
+        else:
+            await gate.acquire(lock)
+        write = asyncio.ensure_future(self._write(carrier, protocol, message, lock, gate))
         write.add_done_callback(_consume)
         return await asyncio.shield(write)
 
     async def _write(
-        self, carrier: Any, protocol: NoiseClientProtocol, message: dict[str, Any], lock: asyncio.Lock
+        self,
+        carrier: Any,
+        protocol: NoiseClientProtocol,
+        message: dict[str, Any],
+        lock: asyncio.Lock,
+        gate: SendGate | None = None,
     ) -> Any:
         try:
             if carrier is not self._carrier:
                 raise _NotSentError(
                     f"HiveMind {self.carrier_name} transport is not connected"
                 )
+            if gate is not None:
+                # Before the message is sealed: a sealed frame that is not
+                # sent would leave a hole in the session's nonces.
+                gate.admit()
             try:
                 result = None
                 for index, frame in enumerate(protocol.seal(message)):

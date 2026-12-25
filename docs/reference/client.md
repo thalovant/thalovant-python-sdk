@@ -14,7 +14,9 @@ uses a caller deadline; `wait_closed()` observes retained cleanup after timeout.
 As of 0.5.11, failed HTTP cleanup retains the original session and affinity cookie.
 `ask()` waits for a link that was up and dropped: up to six seconds, never past
 its `timeout`, then it sends the question. A question that may have reached the
-hub is never sent again. See `thalovant._question`.
+hub is never sent again. An explicit `timeout` covers the whole call, waiting in
+line included; a question whose time runs out in line is not sent, and the
+connection stays open. See `thalovant._question`.
 
 `emit()`, `reply()`, `send_utterance()`, `send_action()`, `send_code()`,
 `propagate()`, `escalate()` and `broadcast()` wait for no answer. Returning does

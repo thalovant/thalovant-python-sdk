@@ -200,6 +200,14 @@ class SelectedHubEndpoint:
     protocol: HubProtocol
     endpoint: str
 
+    def __repr__(self) -> str:
+        """The generated form, without a ``user:password@`` in the endpoint."""
+
+        return (
+            f"{type(self).__name__}(protocol={self.protocol!r}, "
+            f"endpoint={_redact_credentials(self.endpoint)!r})"
+        )
+
 
 def select_data_plane_endpoint(
     endpoints: HubDataPlaneEndpoints,
@@ -336,14 +344,14 @@ def _coerce_scheme(value: str, replacements: Mapping[str, str]) -> str:
     return value
 
 
-_USERINFO = re.compile(r"^((?:[A-Za-z][A-Za-z0-9+.-]*:)?//)[^/?#]*@")
-
-
-_URL_CONTROL_CHARACTERS = {ord(character): None for character in "\t\r\n"}
-# A special scheme needs no slash: ``https:user:pw@host`` is ``https://user:pw@host``
-# to a URL reader. Any other scheme needs at least one slash or backslash.
-_SLASHLESS_USERINFO = re.compile(
-    r"^(\s*(?:(?:https?|wss?|ftp|file):[/\\]*|[A-Za-z][A-Za-z0-9+.\-]*:[/\\]+))[^/\\?#]*@",
+# A URL reader skips control characters and spaces before a URL.
+_LEAD = r"[\x00-\x20\s]*"
+_USERINFO = re.compile(rf"^({_LEAD}(?:[A-Za-z][A-Za-z0-9+.-]*:)?//)[^/?#]*@")
+# A special scheme takes any number of slashes: ``https:user:pw@host`` is
+# ``https://user:pw@host`` to a URL reader. Another scheme has an authority only
+# after two: in ``mqtt:/alice@host`` and ``mqtt:///topic@name`` the ``@`` is in the path.
+_LOOSE_USERINFO = re.compile(
+    rf"^({_LEAD}(?:(?:https?|wss?|ftp|file):[/\\]*|[A-Za-z][A-Za-z0-9+.\-]*:[/\\]{{2}}))[^/\\?#]*@",
     re.IGNORECASE,
 )
 
@@ -351,21 +359,18 @@ _SLASHLESS_USERINFO = re.compile(
 def _redact_credentials(value: str | None) -> str:
     """*value* without the ``user:password@`` of its authority.
 
-    Only the userinfo is cut out of the network location, so the host is kept as
-    written: an IPv6 address keeps its brackets, a port that is no number and an
-    empty host do not raise, and ``user:pw@:8443`` loses ``user:pw@`` too. A value
-    that does not parse as a URL loses everything between ``//`` and the last ``@``
-    of its authority. The query and the fragment are kept as written.
+    Only the userinfo is cut out, up to and with the last ``@`` of the authority;
+    every other character stays as written, so an IPv6 address keeps its brackets
+    and a port that is no number does not raise. Control characters before the
+    URL do not hide it. A URL reader drops tabs and line breaks before it reads a
+    URL, so the userinfo is looked for in a copy without them and cut out of the
+    original. The query and the fragment are not redacted.
     """
     if not value:
         return ""
-    try:
-        parsed = urlsplit(value)
-    except ValueError:
-        return _USERINFO.sub(r"\1", value)
-    if "@" not in parsed.netloc:
-        # ``urlsplit`` finds no authority in ``https:/user:pw@host``,
-        # ``https:\\user:pw@host`` or ``https:user:pw@host``, yet clients read all as ``https://``.
-        squeezed = value.translate(_URL_CONTROL_CHARACTERS)
-        return _SLASHLESS_USERINFO.sub(r"\1", squeezed) if _SLASHLESS_USERINFO.match(squeezed) else value
-    return urlunsplit(parsed._replace(netloc=parsed.netloc.rpartition("@")[2]))
+    kept = [index for index, character in enumerate(value) if character not in "\t\r\n"]
+    flat = "".join(value[index] for index in kept)
+    match = _USERINFO.match(flat) or _LOOSE_USERINFO.match(flat)
+    if match is None:
+        return value
+    return value[: kept[match.end(1)]] + value[kept[match.end() - 1] + 1 :]

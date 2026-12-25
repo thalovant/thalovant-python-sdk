@@ -32,7 +32,7 @@ from typing import Any, Awaitable, Callable, Iterator
 from urllib.parse import urlsplit
 
 from ._loop import spawn
-from ._question import DefaultAskBudget, QuestionWait, worth_waiting_for
+from ._question import QuestionWait, handed_over, never_sent, ran_out, window_of, worth_waiting_for
 from .errors import (
     ThalovantClientKeyRejectedError,
     ThalovantConnectionError,
@@ -192,8 +192,21 @@ class _DialPending(ThalovantTimeoutError):
 
 
 _LATE = "The hub link was not back in time; the question was not sent."
+_TIME_UP = "The question's timeout ran out before it could be sent; it was not sent."
 #: A dial shorter than this is not taken out of the question's timeout.
 _NOTICEABLE_SECONDS = 0.05
+
+
+def _ask_again(error: BaseException, wait: QuestionWait | None, deadline: float) -> QuestionWait | None:
+    """The window a failed question may be asked again in; ``None`` when it may not.
+
+    Only one the client says it wrote nothing of, over a link that may come
+    back. The window is the one already open, by the client or by the session.
+    """
+    if not never_sent(error) or ran_out(error) or not worth_waiting_for(error.__cause__ or error):
+        return None
+    wait = window_of(error) or wait or QuestionWait(deadline)
+    return wait if wait.remaining() > 0 else None
 
 
 class HubSession:
@@ -225,6 +238,7 @@ class HubSession:
         # Whether this session has had a link since a question last waited
         # for one in vain: only then does a question wait (_question.py).
         self._link_proven = False
+        self._linked_at = 0.0
         self._closing_now = threading.Event()
         # Guards the fields only. It is never held across a dial, which can
         # take a whole handshake timeout to fail: the dial runs on a thread of
@@ -347,6 +361,7 @@ class HubSession:
                         self._dialing = None
                         dial.done = True
                         self._link_proven = True
+                        self._linked_at = time.monotonic()
                         self._retry_at = 0.0
                         self._retry_wait = float(self.policy.retry_seconds)
                         self._changed.notify_all()
@@ -464,6 +479,25 @@ class HubSession:
             self._retired, self._client = client, None
         self._cleanup()
 
+    def _set_aside(self, client: Any) -> None:
+        """Stop holding *client*; the next dial closes it first, on its own thread.
+
+        For a question about to dial: a dead link can take seconds to close,
+        and they are not the question's to lose.
+        """
+        with self._lock:
+            if self._client is client and client is not None:
+                self._retired, self._client = client, None
+
+    def _window_spent(self, wait: QuestionWait, dial: _Dial | None = None) -> None:
+        """A question's window ran out: the next one does not wait, unless a link came up meanwhile."""
+        with self._lock:
+            if not wait.whole or self._linked_at > wait.opened:
+                return
+            self._link_proven = False
+            if dial is not None and not dial.done:
+                dial.spent = True
+
     def close(self) -> None:
         """Retire this session after its admitted call finishes.
 
@@ -490,7 +524,9 @@ class HubSession:
 
         A question asked while a link that was up is down waits for the link
         to come back, for up to six seconds and never past ``timeout``, and is
-        then sent. One that may have reached the hub is never sent again.
+        then sent. So does one whose link goes before the first byte of it is
+        written. One that may have reached the hub is never sent again.
+        ``timeout`` covers all of it, a wait behind another call included.
         """
         return self._call("ask", text, **kwargs)
 
@@ -531,7 +567,8 @@ class HubSession:
                     return self._invoke(held, method, args, kwargs)
 
     def _call_ask(self, *args: Any, **kwargs: Any) -> Any:
-        deadline = time.monotonic() + float(kwargs.get("timeout", 12.0))
+        began = time.monotonic()
+        deadline = began + float(kwargs.get("timeout", 12.0))
         if math.isfinite(deadline):
             left = min(threading.TIMEOUT_MAX, max(0.0, deadline - time.monotonic()))
             if not self._busy.acquire(timeout=left):
@@ -546,9 +583,27 @@ class HubSession:
                 held = self._client
                 stale = held is not None and not alive(held)
             if stale:
-                self._drop(held)
-            client, kwargs = self._client_for_question(kwargs, deadline)
-            return self._invoke(client, "ask", args, kwargs)
+                self._set_aside(held)
+            wait: QuestionWait | None = None
+            again = False
+            while True:
+                client, given = self._client_for_question(kwargs, deadline, began, wait)
+                try:
+                    return client.ask(*args, **given)
+                except (ThalovantRuntimeError, ThalovantNoReplyError):
+                    raise  # the hub answered: see _invoke
+                except Exception as error:
+                    if never_sent(error) and ran_out(error) and alive(client):
+                        raise  # it stood in line until its time was up; the link is good
+                    wait = _ask_again(error, wait, deadline)
+                    pause = wait.next_pause() if wait is not None and again else 0.0
+                    if wait is None or pause is None or self._closed:
+                        self._drop(client)
+                        raise
+                    self._set_aside(client)
+                    if self._closing_now.wait(pause):
+                        raise  # close() is waiting for this call, and closes what is left
+                    again = True
         finally:
             self._busy.release()
 
@@ -566,19 +621,18 @@ class HubSession:
             raise
 
     def _client_for_question(
-        self, kwargs: dict[str, Any], deadline: float,
+        self, kwargs: dict[str, Any], deadline: float, began: float, wait: QuestionWait | None = None,
     ) -> tuple[Any, dict[str, Any]]:
         """The client to ask on, waiting for a link that dropped to come back.
 
-        Returns it with *kwargs*, their ``timeout`` shortened by the wait. A
+        Returns it with *kwargs*, their ``timeout`` shortened by what has
+        passed since *began*, and carrying the window when one is open. A
         dial is waited for no longer than the question has: its own
         ``timeout`` when it started the dial, the recovery window when the
         link had been up and somebody else's redial is under way. A dial that
         outlasts the question goes on, and its client is held for the next call.
         """
-        wait: QuestionWait | None = None
-        waited = False
-        began = time.monotonic()
+        waited = wait is not None
         while True:
             client, dial, started = self._begin()
             if dial is not None:
@@ -591,9 +645,8 @@ class HubSession:
                 try:
                     client = self._await(dial, deadline if wait is None else wait.send_by)
                 except _DialPending:
-                    if wait is not None and wait.whole:
-                        self._link_proven = False
-                        dial.spent = True
+                    if wait is not None:
+                        self._window_spent(wait, dial)
                     raise
                 except ThalovantConnectionError as error:
                     if self._closed or not self._link_proven or not worth_waiting_for(error):
@@ -602,22 +655,21 @@ class HubSession:
                         wait = QuestionWait(deadline)
                     pause = wait.next_pause()
                     if pause is None:
-                        if wait.whole:
-                            self._link_proven = False
+                        self._window_spent(wait)
                         raise
                     if self._closing_now.wait(pause):
                         raise
                     continue
-            if not waited:
-                return client, kwargs
             if wait is not None and wait.remaining() <= 0:
                 raise ThalovantConnectionError(_LATE)
-            left = deadline - time.monotonic()
-            if left <= 0:
-                raise ThalovantConnectionError(_LATE)
-            if wait is None and deadline - left - began < _NOTICEABLE_SECONDS:
-                return client, kwargs  # a dial that took no time costs the question none
-            return client, {**kwargs, "timeout": left if "timeout" in kwargs else DefaultAskBudget(left)}
+            now = time.monotonic()
+            if deadline - now <= 0:
+                raise ThalovantConnectionError(_LATE) if waited else ThalovantTimeoutError(_TIME_UP)
+            if wait is None and now - began < _NOTICEABLE_SECONDS:
+                return client, kwargs  # a wait that took no time costs the question none
+            return client, {
+                **kwargs, "timeout": handed_over(deadline - now, wait, explicit="timeout" in kwargs),
+            }
 
 
 class AsyncHubSession:
@@ -672,6 +724,7 @@ class AsyncHubSession:
         self._closed = False
         # As HubSession's: only a session that has had a link waits for one.
         self._link_proven = False
+        self._linked_at = 0.0
         self._subscriptions: list[tuple[str, Callable[[Any], Any]]] = []
         # (event, handler, subscription, client) for every binding made.
         self._bound: list[tuple[str, Callable[[Any], Any], Any, Any]] = []
@@ -885,6 +938,7 @@ class AsyncHubSession:
                 raise
             self._client = client
             self._link_proven = True
+            self._linked_at = time.monotonic()
             self._supervisor.after("up", self._clock())
             log.debug("hub link: up")
             self._set_state(True)
@@ -990,7 +1044,7 @@ class AsyncHubSession:
         A question asked while a link that was up is down waits for the link
         to come back, as :meth:`HubSession.ask` does.
         """
-        return await self._call("ask", text, **kwargs)
+        return await self._call_ask(text, **kwargs)
 
     async def emit(self, event_type: str, data: Any = None, context: Any = None) -> Any:
         """``client.emit`` on a live link; a dead socket is dropped, not retried."""
@@ -1002,10 +1056,7 @@ class AsyncHubSession:
 
     async def _call(self, method: str, *args: Any, **kwargs: Any) -> Any:
         if self._client is None or not _alive_now(self._client):
-            if method == "ask":
-                kwargs = await self._link_for_question(kwargs)
-            else:
-                await self.connect()
+            await self.connect()
         client = self._client
         if client is None:
             raise ThalovantConnectionError("The hub link ended as it came up.")
@@ -1016,19 +1067,70 @@ class AsyncHubSession:
             # the hub answering, which proves a live, authenticated session.
             raise
         except Exception:
-            async with self._guard():
-                if self._client is client:
-                    await self._drop()
+            await self._drop_if_held(client)
             raise
 
-    async def _link_for_question(self, kwargs: dict[str, Any]) -> dict[str, Any]:
-        """Connect for a question, waiting for a link that dropped to come back.
+    async def _drop_if_held(self, client: Any) -> None:
+        async with self._guard():
+            if self._client is client:
+                await self._drop()
 
-        Returns the question's *kwargs*, their ``timeout`` shortened by the wait.
-        """
+    def _window_spent(self, wait: QuestionWait, dial: asyncio.Future[None] | None = None) -> None:
+        """A question's window ran out: the next one does not wait, unless a link came up meanwhile."""
+        if not wait.whole or self._linked_at > wait.opened:
+            return
+        self._link_proven = False
+        if dial is not None and self._dialing is dial:
+            self._spent_dial = dial
+
+    async def _call_ask(self, *args: Any, **kwargs: Any) -> Any:
         deadline = time.monotonic() + float(kwargs.get("timeout", 12.0))
         wait: QuestionWait | None = None
-        waited = False
+        again = False
+        while True:
+            given = kwargs
+            if wait is not None or self._client is None or not _alive_now(self._client):
+                given = await self._link_for_question(kwargs, deadline, wait)
+            client = self._client
+            if client is None:
+                raise ThalovantConnectionError("The hub link ended as it came up.")
+            try:
+                return await client.ask(*args, **given)
+            except (ThalovantRuntimeError, ThalovantNoReplyError):
+                raise  # the hub answered: see _call
+            except Exception as error:
+                if never_sent(error) and ran_out(error) and _alive_now(client):
+                    raise  # it stood in line until its time was up; the link is good
+                wait = _ask_again(error, wait, deadline)
+                pause = wait.next_pause() if wait is not None and again else 0.0
+                if wait is None or pause is None or self._closed:
+                    await self._drop_if_held(client)
+                    raise
+                # Retired no longer than the window lasts, then in the background.
+                retiring = asyncio.ensure_future(self._drop_if_held(client))
+                retiring.add_done_callback(_consume)
+                await asyncio.wait({retiring}, timeout=wait.remaining())
+                if not await self._paused(min(pause, wait.remaining())):
+                    raise
+                again = True
+
+    async def _paused(self, seconds: float) -> bool:
+        """Wait before another look for the link; ``False`` when the session was closed meanwhile."""
+        until = time.monotonic() + seconds
+        # Sliced, so that a close() ends the wait.
+        while not self._closed and time.monotonic() < until:  # noqa: ASYNC110
+            await asyncio.sleep(min(0.05, max(0.0, until - time.monotonic())))
+        return not self._closed
+
+    async def _link_for_question(
+        self, kwargs: dict[str, Any], deadline: float, wait: QuestionWait | None = None,
+    ) -> dict[str, Any]:
+        """Connect for a question, waiting for a link that dropped to come back.
+
+        Returns the question's *kwargs*, their ``timeout`` shortened by the
+        wait, and carrying the window when one is open.
+        """
+        waited = wait is not None
         began = time.monotonic()
         while True:
             under_way = self._dialing
@@ -1048,10 +1150,8 @@ class AsyncHubSession:
             else:
                 dial = self._enlist()
                 if not await self._wait_dial(dial, limit):
-                    if wait is not None and wait.whole:
-                        self._link_proven = False
-                        if self._dialing is dial:
-                            self._spent_dial = dial
+                    if wait is not None:
+                        self._window_spent(wait, dial)
                     raise ThalovantConnectionError(_LATE) from ThalovantTimeoutError(
                         "Hub connection deadline expired."
                     )
@@ -1067,14 +1167,9 @@ class AsyncHubSession:
                     wait = QuestionWait(deadline)
                 pause = wait.next_pause()
                 if pause is None:
-                    if wait.whole:
-                        self._link_proven = False
+                    self._window_spent(wait)
                     raise
-                until = time.monotonic() + pause
-                # Sliced, so that a close() ends the wait.
-                while not self._closed and time.monotonic() < until:  # noqa: ASYNC110
-                    await asyncio.sleep(min(0.05, max(0.0, until - time.monotonic())))
-                if self._closed:
+                if not await self._paused(pause):
                     raise
                 continue
             if not waited:
@@ -1086,7 +1181,7 @@ class AsyncHubSession:
                 raise ThalovantConnectionError(_LATE)
             if wait is None and deadline - left - began < _NOTICEABLE_SECONDS:
                 return kwargs  # a dial that took no time costs the question none
-            return {**kwargs, "timeout": left if "timeout" in kwargs else DefaultAskBudget(left)}
+            return {**kwargs, "timeout": handed_over(left, wait, explicit="timeout" in kwargs)}
 
 
 def _consume(future: asyncio.Future[Any]) -> None:
