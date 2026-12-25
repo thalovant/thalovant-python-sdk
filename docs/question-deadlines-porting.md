@@ -4,7 +4,8 @@ Limits first:
 
 - Closing a link that died under a question already sent is not counted in the
   question's timeout.
-- A message whose writing has begun is never cut short.
+- A message whose writing has begun is not withdrawn. The link is retired when
+  the time runs out, so the rest of a message of several frames may not go out.
 - Nothing here lets a question be sent twice.
 
 ## What to match
@@ -25,6 +26,8 @@ Limits first:
    lock** is withdrawn: never written, and the link is left alone. The session
    keeps the client. Python raises its timeout error at the deadline, and its
    connection error when only the window ended.
+   Only a wait for the send lock is spared. Time that runs out while connecting
+   still ends that connection attempt.
 5. **A session retries a question its client says it never wrote**, when the
    link may come back and the window is still open: the first time at once, then
    with the usual pauses. A question with a byte written is never retried.
@@ -35,7 +38,9 @@ Limits first:
    that a slow close is waited for no longer than the question has.
 8. **Redaction**: U+0000 to U+0020 before a URL do not hide its userinfo. They
    may stay in the output. Every string in a hub or client map goes through the
-   same function as an endpoint.
+   same function as an endpoint. The printed form (`repr`, `toString`,
+   `Debug`, `description`) of the create result and of the selected endpoint
+   shows no userinfo either, and still leaves `client` out.
 9. **The identity's port** is the first of `default_port`, `defaultPort`,
    `port`, `hub_http_port` that is not null or an empty string.
 

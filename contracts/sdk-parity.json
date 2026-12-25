@@ -309,7 +309,7 @@
       ]
     },
     "connector-connections": {
-      "description": "Home bridges and the platform's rules for links, from the connector gateway API (thalovant-api #521): connection_type connector next to home_assistant (a constant for the kind; the connector ids ride in spec.connectors, each once, music_assistant only today, home_assistant never); the connection create does not hand back an identity the SDK made up: the platform issues the access key and password (an apiKey or password in a spec is ignored), the identity is the one in the answer, and an answer to a replayed Idempotency-Key (response header Idempotent-Replayed: true, or a replay marker with code idempotent_replay) carries no credentials and is a distinct failure that keeps the resource and never returns a fabricated identity, while an answer without credentials that is not a replay keeps the old fallback; the create result exposes serves (the account's own devices the link will serve on its hub, count, and a warning when there are none); typed errors read at the top of the problem or inside an object detail, by status and code: 422 connection_type_unavailable (reason, a kind of the unsupported-kind error, so existing handlers keep working), 422 connectors_invalid (reason duplicate, own_kind or unknown_or_malformed; known), 403 device_owner_only_beside_home_link, setup_session_owner_only_beside_home_link and device_identity_owner_only_beside_home_link (link_client_id), 409 hub_scale_out_breaks_links (links), 409 idempotency_key_spent, 422 skill_config_private_hub_only (settings); connection_type_unknown and connection_type_ambiguous stay unsupported-kind refusals; and a code the SDK does not list stays an ordinary API error with its code and problem. Everything is additive and safe against an API that does not have it yet.",
+      "description": "Home bridges and the platform's rules for links, from the connector gateway API (thalovant-api #521): connection_type connector next to home_assistant (a constant for the kind; the connector ids ride in spec.connectors, each once, jellyfin and music_assistant today, home_assistant never); the connection create does not hand back an identity the SDK made up: the platform issues the access key and password (an apiKey or password in a spec is ignored), the identity is the one in the answer, and an answer to a replayed Idempotency-Key (response header Idempotent-Replayed: true, or a replay marker with code idempotent_replay) carries no credentials and is a distinct failure that keeps the resource and never returns a fabricated identity, while an answer without credentials that is not a replay keeps the old fallback; the create result exposes serves (the account's own devices the link will serve on its hub, count, and a warning when there are none); typed errors read at the top of the problem or inside an object detail, by status and code: 422 connection_type_unavailable (reason, a kind of the unsupported-kind error, so existing handlers keep working), 422 connectors_invalid (reason duplicate, own_kind or unknown_or_malformed; known), 403 device_owner_only_beside_home_link, setup_session_owner_only_beside_home_link and device_identity_owner_only_beside_home_link (link_client_id), 409 hub_scale_out_breaks_links (links), 409 idempotency_key_spent, 422 skill_config_private_hub_only (settings); connection_type_unknown and connection_type_ambiguous stay unsupported-kind refusals; and a code the SDK does not list stays an ordinary API error with its code and problem. Everything is additive and safe against an API that does not have it yet.",
       "files": [
         "src/thalovant/control.py",
         "src/thalovant/errors.py"
@@ -990,7 +990,7 @@
       "src/thalovant/cli.py": "55fae44129a09e46705ff2cf48d6c7d38933d05e80b76a6d5bb9989690cbb483",
       "src/thalovant/client.py": "ee214744d2bb32a1618009c8ca9909688119f0e5898f86a5f860828472da8a85",
       "src/thalovant/context.py": "5c6fd2ee632d3750f2a096581e0b40e9dffd63bf28f959248862279fd5db82ae",
-      "src/thalovant/control.py": "aecd22173da1971b5f53ac921f75f6451a931e583891c17077e207f4c274c1e9",
+      "src/thalovant/control.py": "fb6ef3cd0203bed4f372cdcb497a5a415b3136b116bb81c192a349bab9a23d3c",
       "src/thalovant/conversation.py": "251a1df57a55807df0ffb60f1919cf2e564d5d67d5650bb3a50161f2262529e6",
       "src/thalovant/errors.py": "7b8a5b952edc5839bed8946e62fa76349e9246debf8b40236d1f1019a2530546",
       "src/thalovant/events.py": "f2d08216c6993d3374292589f6aa48f3bbf27d97f409cc03af32c37110bf1e95",
@@ -1003,9 +1003,9 @@
       "src/thalovant/listing.py": "25c57189d7b19a3154ba829e35651e76b3f2d8cc93df5a7527d719103fa9a3df",
       "src/thalovant/models.py": "029daed0271aa321ceb8e3d5f94541c0f43152eaeaf32146f68f053248ae660c",
       "src/thalovant/native_auth.py": "b43af96f0f72b281efffac6cd848b42f6128d72f99f2b29468be0cda02d4b69b",
-      "src/thalovant/protocols.py": "594f2d404b31d84309e9bedb7f1b5df36db1b229e0f7cd7dd70958e2463a868c",
+      "src/thalovant/protocols.py": "abd38f7db3738fa6148638b3a1f2936bda1d071b4ad98375638dbc62787da3fd",
       "src/thalovant/rich.py": "7b4046ead3abca687e7cd353e653ced2e60b66f6d0b8b776367e8172fe218beb",
-      "src/thalovant/session.py": "1cae1121be67654c9463a9d404610fafc0716fb898af5c6c6ed2753cbec06960",
+      "src/thalovant/session.py": "11ce72427bca82c3764bb5b98cfedc9ac96a8e0d2480660abc0a0eec12fd10df",
       "src/thalovant/subscriptions.py": "69f4f2c03a0824912c35a29b9f3ac4e72ba4ad98d88da0ef337467b10cb826a3",
       "src/thalovant/transport.py": "5e7c9ca7cd29713536a274383c1b5c2876a3a617fcc1cc1236b492204446542c"
     }

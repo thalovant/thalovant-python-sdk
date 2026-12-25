@@ -200,6 +200,14 @@ class SelectedHubEndpoint:
     protocol: HubProtocol
     endpoint: str
 
+    def __repr__(self) -> str:
+        """The generated form, without a ``user:password@`` in the endpoint."""
+
+        return (
+            f"{type(self).__name__}(protocol={self.protocol!r}, "
+            f"endpoint={_redact_credentials(self.endpoint)!r})"
+        )
+
 
 def select_data_plane_endpoint(
     endpoints: HubDataPlaneEndpoints,

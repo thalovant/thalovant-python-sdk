@@ -390,6 +390,48 @@ def test_a_wait_that_expires_as_the_link_comes_back_leaves_it_proven() -> None:
         session.close()
 
 
+def test_the_pause_before_another_look_does_not_outlast_the_question(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Closing the second dead link takes the rest of the time; no pause is added to it."""
+    from thalovant._question import unsent
+
+    monkeypatch.setattr("thalovant._question.PAUSES_SECONDS", (2.0,))
+
+    async def exercise() -> None:
+        release = asyncio.Event()
+        made: list[Any] = []
+
+        class Dead:
+            def __init__(self) -> None:
+                self.number = len(made)
+                made.append(self)
+
+            def connection_info(self) -> Any:
+                return SimpleNamespace(phase="ready")
+
+            async def ask(self, _text: str, **_: Any) -> Any:
+                raise unsent(ThalovantConnectionError("the link closed first"), None)
+
+            async def close(self) -> None:
+                if self.number:
+                    await release.wait()
+
+        async def connect() -> Dead:
+            return Dead()
+
+        session = AsyncHubSession(connect)
+        started = time.monotonic()
+        try:
+            with pytest.raises(FAILURES):
+                await session.ask("hi", timeout=1.0)
+            assert time.monotonic() - started < 1.5
+            assert len(made) == 2
+        finally:
+            release.set()
+            await session.close()
+
+    asyncio.run(exercise())
+
+
 def test_a_client_that_reconnected_in_the_window_stays_proven(tmp_path: Any) -> None:
     from thalovant._question import QuestionWait
 

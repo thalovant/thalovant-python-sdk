@@ -6,7 +6,7 @@ Test run behind this file: `python -m pytest -q` on Python 3.12, 1828 passed, 1 
 
 ## 2026-12-25: review comments left open on merged pull requests
 
-Twenty-two open comments from pull requests 121 to 131 were read against `main`. Fixed here:
+Twenty-six open comments from pull requests 117 to 131 were read against `main`. Fixed here:
 
 - **A question could be written after its time.** `AsyncThalovantClient._query_reserved` checked the time before `AsyncHiveMindTransport._send` waited for the send lock. `SendGate` (`src/thalovant/_question.py`) is asked again under the lock, before the message is sealed. The same wait, when it ran out, retired the link under the message being written (`_connect`); the question is now withdrawn alone. Tests: `test_a_question_behind_another_message_is_not_written_after_its_timeout`, `test_a_question_given_up_while_it_stands_in_line_is_withdrawn`, `test_a_question_that_times_out_in_line_does_not_drop_the_sessions_link`.
 - **The window started again in the client.** `HubSession._client_for_question` and `AsyncHubSession._link_for_question` passed on the time left but not the window. `AskBudget.window` carries it. Tests: `test_the_window_a_session_opened_goes_on_in_the_client`, `test_nothing_is_written_after_the_window_a_session_handed_over`, `test_a_window_the_client_spent_is_not_opened_again_by_the_session`.
@@ -15,12 +15,13 @@ Twenty-two open comments from pull requests 121 to 131 were read against `main`.
 - **A wait that expired could take back the proof a newer link had given** (`_link_proven`). It now compares when the window opened with when a link last came up. Tests: `test_a_wait_that_expires_as_the_link_comes_back_leaves_it_proven`, `test_a_client_that_reconnected_in_the_window_stays_proven`.
 - **A `HubSession` question did not count its wait for another call, nor the closing of a dead link found before it was asked.** Tests: `test_a_wait_behind_another_call_is_taken_out_of_the_questions_timeout`, `test_a_dead_link_that_is_slow_to_close_is_not_the_questions_time`.
 - **Redaction**: control characters before a URL (`_redact_credentials`, `src/thalovant/protocols.py`), and a second, weaker reader for hub and client maps (`_without_url_userinfo`, `src/thalovant/control.py`), which now uses the first. With it the trade-off noted below for 2026-12-15 holds in those maps too, as that note already said. Tests: `tests/test_identity.py::test_leading_control_characters_do_not_hide_the_userinfo`, `tests/test_control.py::test_a_url_in_a_hub_or_client_map_is_cut_as_an_endpoint_is`.
+- **Printing a create result printed URL credentials.** `BootstrapIdentityResult` and `SelectedHubEndpoint` had the generated `repr()`, so a `user:password@` in `hub` or in the selected endpoint showed in `repr()`, `str()` and f-strings, while `as_dict()` took it out. The 0.13.1 entry of `CHANGELOG.md`, which said these print no secret, was wrong on that point. Both now have their own `__repr__`. Test: `tests/test_control.py::test_printing_a_bootstrap_result_shows_no_url_userinfo`.
 - **An empty port hid the port under another name** (`_port_value`, `src/thalovant/identity.py`). Test: `tests/test_identity.py::test_an_empty_port_does_not_hide_the_port_under_another_name`.
 
 Still open:
 
 - When a question already sent fails, `HubSession._drop` closes the link before the error is raised. On a link that has gone silent the WebSocket close handshake takes up to 8 s (`ws_close`), on top of the question's `timeout`. Read from the code, not measured.
-- A message whose writing has begun when the time runs out is finished or fails by itself, and the link is retired, as before.
+- A message whose writing has begun when the time runs out is not withdrawn: the link is retired, as before, so the later frames of a long message may not go out. It is not sent again.
 - With a `transport=` of the caller's own the time is checked when the call to it starts. What waits inside it is not seen.
 - `ThalovantIdentity.as_dict()` redacts `metadata` by key name only: a URL with `user:password@` under an ordinary key stays. Not changed here.
 - **Dependabot does not propose cryptography 49 or later, security fixes included** (`.github/dependabot.yml`), and that is kept. Those versions have no Intel Mac wheel, so such a proposal could not be merged: it would make the SDK uninstallable there. Ignoring by `update-types` instead spares security updates, but Dependabot applies it only where it knows the current version, and a range without a lock file gives none, so the wrong routine proposals (#120) would come back. Advisories still arrive as alerts, and the `dependency-audit` CI job runs `pip-audit` on every pull request.

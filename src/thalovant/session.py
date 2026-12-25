@@ -1110,7 +1110,7 @@ class AsyncHubSession:
                 retiring = asyncio.ensure_future(self._drop_if_held(client))
                 retiring.add_done_callback(_consume)
                 await asyncio.wait({retiring}, timeout=wait.remaining())
-                if not await self._paused(pause):
+                if not await self._paused(min(pause, wait.remaining())):
                     raise
                 again = True
 

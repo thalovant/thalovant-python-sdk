@@ -547,6 +547,30 @@ def test_bootstrap_result_default_as_dict_strips_url_userinfo():
     assert full["selected_endpoint"] == leaked and full["hub"] is shaped.hub
 
 
+def test_printing_a_bootstrap_result_shows_no_url_userinfo():
+    from thalovant.control import BootstrapIdentityResult, SelectedHubEndpoint
+
+    _, result, _ = _bootstrap_mqtt_result()
+    leaked = "wss://zoe.berube:synthetic-pass@hub.example.invalid:8443/hive"
+    selected = SelectedHubEndpoint(protocol="wss", endpoint=leaked)
+    shaped = BootstrapIdentityResult(
+        identity=result.identity,
+        hub={"id": "hub-1", "endpoints": {"wss": leaked, "list": [leaked]}},
+        client={"id": "client-not-printed"},
+        endpoint=selected,
+    )
+
+    for text in (repr(shaped), str(shaped), f"{shaped}", repr([shaped]), repr(selected), str(selected)):
+        assert "synthetic-pass" not in text and "zoe.berube" not in text
+        assert "client-not-printed" not in text
+        assert "wss://hub.example.invalid:8443/hive" in text
+    assert repr(selected) == "SelectedHubEndpoint(protocol='wss', endpoint='wss://hub.example.invalid:8443/hive')"
+    assert repr(shaped).startswith("BootstrapIdentityResult(identity=ThalovantIdentity(")
+    assert repr(shaped).endswith("operation=None, replayed=False)")
+    # Only the printed form changes: the values are kept for the caller to use.
+    assert shaped.hub["endpoints"]["wss"] == leaked and selected.endpoint == leaked
+
+
 def test_bootstrap_default_as_dict_strips_scheme_less_and_default_master_userinfo():
     from dataclasses import replace
 

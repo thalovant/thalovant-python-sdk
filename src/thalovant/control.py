@@ -494,6 +494,15 @@ class BootstrapIdentityResult:
     #: this is always ``False`` on a result you hold.
     replayed: bool = False
 
+    def __repr__(self) -> str:
+        """A log-safe form: no ``client``, and no ``user:password@`` in a URL of ``hub`` or ``endpoint``."""
+
+        return (
+            f"{type(self).__name__}(identity={self.identity!r}, "
+            f"hub={_without_url_userinfo(self.hub)!r}, endpoint={self.endpoint!r}, "
+            f"operation={self.operation!r}, replayed={self.replayed!r})"
+        )
+
     @property
     def serves(self) -> dict[str, Any] | None:
         """What a new link will serve: ``devices`` (``id``, ``name``, ``connection_type``, ``active``), ``count`` and ``warning``.

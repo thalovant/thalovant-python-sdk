@@ -112,7 +112,7 @@ It waits and sends, it does not resend. A question asked while a link that was u
 
 ### What does `timeout` cover?
 
-All of it, when you pass one: waiting for another call on the same `HubSession`, waiting for another message on the connection, connecting, sending and collecting the reply. A question whose time runs out before its first byte is not sent, and the connection stays open. One exception: when a `HubSession` question fails after it was sent, the dead connection is closed before the error reaches you, which can take up to 8 seconds more.
+All of it, when you pass one: waiting for another call on the same `HubSession`, waiting for another message on the connection, connecting, sending and collecting the reply. A question whose time runs out before its first byte is not sent. The connection stays open when the question was only waiting for another message to go out; an attempt to connect that takes too long is given up. One exception: when a `HubSession` question fails after it was sent, the dead connection is closed before the error reaches you, which can take up to 8 seconds more.
 
 ### What happens to a question while a reconnect hangs?
 
