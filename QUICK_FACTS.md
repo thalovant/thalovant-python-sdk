@@ -79,7 +79,7 @@ Models in `src/thalovant/intercom.py`; guide `docs/guides/intercom.md`. Announce
 | Hub refused the credentials otherwise | `ThalovantHubRefusedError` |
 | Link closed otherwise before the hub confirmed | `ThalovantConnectionError` |
 | Session known to be held | KK handshake; a frame from the hub under the session's keys; link still up 750 ms after the handshake (`REFUSAL_SETTLE_MS`); HTTPS polling (each request answered) |
-| Added wait | up to 750 ms from the handshake, only on a WebSocket link just opened with XX and still silent; 0 otherwise |
+| Added wait | 750 ms from the handshake on a WebSocket link just opened with XX and still silent; until a close in progress is handed over (10.75 s at the very most) when the hub refuses with no status; 0 otherwise |
 | Cannot tell | MQTT, a custom `transport=` |
 | `healthcheck()` on a refused link | raises the refusal; any other drop is a snapshot with `ok` false |
 | `doctor()` on a refused link | `connect` check fails, detail is the refusal |

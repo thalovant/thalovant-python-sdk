@@ -654,6 +654,61 @@ def test_a_write_that_finds_the_socket_closing_waits_for_the_reason(
     assert isinstance(error, ThalovantClientKeyRejectedError), repr(error)
 
 
+def test_a_write_that_fails_on_the_closing_socket_leaves_the_verdict_to_the_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The link looked up when the write began and the socket was closing when it ran: still the hub's reason."""
+
+    async def exercise() -> BaseException:
+        hub, identity = await _hub_whose_close_takes_a_round_trip(tmp_path, delay=0.1)
+        client = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "tool"), auto_reconnect=False)
+        try:
+            await client.connect(timeout=10)
+            transport = _transport(client)
+            live = transport._require_live()  # what a send holds once it has found the link up
+            await asyncio.sleep(0.3)  # the close is in; the connection is not over yet
+            assert not transport.verdict().settled.is_set()
+
+            async def already_connected(*_args: Any, **_kwargs: Any) -> None:
+                """The send's own connect() found the link up a moment ago."""
+
+            monkeypatch.setattr(client, "connect", already_connected)
+            monkeypatch.setattr(transport, "_require_live", lambda: live)
+            with pytest.raises(ThalovantConnectionError) as caught:
+                await asyncio.wait_for(client.emit("ovos.utterance.handle", {"utterances": [UTTERANCE]}), 20)
+            return caught.value
+        finally:
+            await client.close()
+            await hub.stop()
+
+    error = asyncio.run(exercise())
+    assert isinstance(error, ThalovantClientKeyRejectedError), repr(error)
+
+
+def test_health_is_not_ok_for_a_session_the_hub_has_not_confirmed(tmp_path: Path) -> None:
+    """A redial can put a new, unjudged session under a health check that waited on the one before."""
+
+    async def exercise() -> tuple[ThalovantHealth, ThalovantHealth]:
+        hub = FakeHub()
+        await hub.start()
+        client = AsyncThalovantClient(hub.identity(hub.register()), noise_state_dir=str(tmp_path / "noise"))
+        try:
+            await client.connect(timeout=10)
+            assert not _transport(client).verdict().settled.is_set()
+            # The snapshot of a link that is up, before the hub's verdict on it is in.
+            unjudged = client._confirmed_health()
+            confirmed = await asyncio.wait_for(client.healthcheck(), 5)
+            return unjudged, confirmed
+        finally:
+            await client.close()
+            await hub.stop()
+
+    unjudged, confirmed = asyncio.run(exercise())
+    assert unjudged.connected and unjudged.handshake_complete
+    assert not unjudged.ok and "not confirmed" in (unjudged.last_error or "")
+    assert confirmed.ok and confirmed.last_error is None
+
+
 def test_a_refusal_read_after_the_next_dial_began_still_names_the_key(tmp_path: Path) -> None:
     """The next dial resets the protocol; what the session before it was refused for is kept with that session."""
 
@@ -701,8 +756,10 @@ def test_a_link_opened_on_another_event_loop_is_not_waited_for_for_ever(tmp_path
     finally:
         first_loop.close()
         running.close()
-    assert isinstance(health, ThalovantHealth)
     assert took < 2
+    # Nor is it called healthy: nothing on this loop could have confirmed it.
+    assert health.connected and not health.ok
+    assert "another event loop" in (health.last_error or "")
 
 
 def test_a_dial_that_never_started_is_not_given_the_last_sessions_refusal(

@@ -24,6 +24,7 @@ import time
 import weakref
 from collections import OrderedDict, deque
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import (
     Any,
@@ -922,9 +923,15 @@ class AsyncThalovantClient:
         ``connect()`` returns when this side has finished the handshake; after
         XX that is before the hub has judged it (see :meth:`emit`). So on a
         WebSocket link just opened with XX this waits, at most the 750 ms of
-        the refusal window counted from the handshake, for the hub to send a
-        frame, keep the link that long, or close it. A link opened with KK,
-        one already past the window and HTTPS polling add no wait.
+        the refusal window counted from the handshake when the hub stays
+        silent, for the hub to send a frame, keep the link that long, or
+        close it. A close with no status is handed over by the socket only
+        when the hub ends the connection, and is waited for (ten seconds at
+        the very most). A link opened with KK, one already past the window
+        and HTTPS polling add no wait.
+
+        A link that looks up while the hub's verdict on it could not be had
+        is not ``ok``: ``last_error`` says it is not confirmed.
 
         Raises :class:`ThalovantClientKeyRejectedError` or
         :class:`ThalovantHubRefusedError` when the hub refused the link: that
@@ -933,18 +940,39 @@ class AsyncThalovantClient:
         with a ``transport=`` of the caller's no refusal can be seen.
         """
         await self.connect()
-        await self._settle_for_health()
-        return self._link.healthcheck()
+        return self._confirmed_health(await self._settle_for_health())
 
-    async def _settle_for_health(self) -> None:
-        """Wait for the hub's verdict on the link before its snapshot is taken; raises the hub's refusal."""
+    async def _settle_for_health(self) -> ThalovantConnectionError | None:
+        """Wait for the hub's verdict on the link before its snapshot is taken.
+
+        Raises the hub's refusal. Returns why the verdict could not be had,
+        when it could not: a drop, the caller closing, a link opened on
+        another event loop.
+        """
         try:
             await self._link.settle()
         except ThalovantHubRefusedError:
             raise
-        except ThalovantConnectionError:
-            # A drop, or the caller closing: the snapshot says which state the link is in.
-            pass
+        except ThalovantConnectionError as unconfirmed:
+            return unconfirmed
+        return None
+
+    def _confirmed_health(self, unconfirmed: ThalovantConnectionError | None = None) -> ThalovantHealth:
+        """The link's snapshot, never ``ok`` for a session the hub has not confirmed.
+
+        A link that dropped says so itself. One that looks up while the hub's
+        verdict on it is not in (the wait failed for the reason given in
+        *unconfirmed*, or a redial has replaced the session that was waited
+        on) is reported as what it is: connected, and not confirmed, in
+        ``last_error``. The snapshot is taken first and the verdict read
+        after, so a session that replaces the one in the snapshot can only
+        make this say less, never more.
+        """
+        health = self._link.healthcheck()
+        if health.ok and self._link.confirmed() is False:
+            reason = str(unconfirmed) if unconfirmed is not None else "The hub has not confirmed this session yet."
+            return replace(health, last_error=reason)
+        return health
 
     async def _settle_link(self) -> None:
         """Wait for the hub's verdict on the link ``connect()`` just returned; see ``Link.settle``."""
@@ -955,8 +983,9 @@ class AsyncThalovantClient:
 
         The ``connect`` check passes only once the hub holds the session, as
         :meth:`healthcheck` does: a hub that refused the link fails it, with
-        the refusal as its detail. That adds at most 750 ms, on a WebSocket
-        link just opened with XX.
+        the refusal as its detail. That adds the wait :meth:`healthcheck`
+        describes, on a WebSocket link just opened with XX: 750 ms when the
+        hub stays silent.
         """
         checks: list[ThalovantDoctorCheck] = []
 
@@ -2818,10 +2847,10 @@ class ThalovantClient:
         :meth:`AsyncThalovantClient.healthcheck`.
         """
         self.connect()
-        self._run(self._core._settle_for_health())
+        unconfirmed = self._run(self._core._settle_for_health())
         # On the caller's thread, as always: a transport of the caller's own
         # may block in its health check, or take a lock its delivery thread holds.
-        return self._core._link.healthcheck()
+        return self._core._confirmed_health(unconfirmed)
 
     def doctor(self) -> ThalovantDoctorReport:
         """Run identity, endpoint, connection, and transport diagnostics.

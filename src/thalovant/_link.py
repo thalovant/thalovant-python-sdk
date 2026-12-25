@@ -46,6 +46,7 @@ class Link(Protocol):
     async def retire(self) -> None: ...
     async def probe(self, timeout: float | None) -> bool | None: ...
     def verdict(self) -> Any: ...
+    def confirmed(self) -> bool | None: ...
     async def settle(self, verdict: Any = None) -> None: ...
     def stopped(self) -> asyncio.Event | None: ...
     def last_error(self) -> BaseException | None: ...
@@ -86,6 +87,11 @@ class NativeLink:
     def verdict(self) -> Any:
         """The hub's verdict on the session last opened: held across a write, then given to settle()."""
         return self.transport.verdict()
+
+    def confirmed(self) -> bool | None:
+        """Whether the hub is known to hold the session last opened."""
+        verdict = self.transport.verdict()
+        return verdict is not None and bool(verdict.accepted)
 
     async def settle(self, verdict: Any = None) -> None:
         """Wait until the hub is known to hold the session; raise if it ended first."""
@@ -201,6 +207,10 @@ class SyncLink:
 
     def verdict(self) -> Any:
         """None: a synchronous transport has no verdict to hold; see :meth:`settle`."""
+        return None
+
+    def confirmed(self) -> bool | None:
+        """None: not something a synchronous transport can say; see :meth:`settle`."""
         return None
 
     async def settle(self, verdict: Any = None) -> None:

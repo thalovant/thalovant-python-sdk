@@ -111,6 +111,9 @@ Traps found in review of the Python change:
 - Record with the session whether its handshake was XX. The next dial resets
   the handshake state, and a refusal read after that must still be the
   client-key-rejected error.
+- A write that fails must not settle the session's verdict as "ended, no
+  reason" while the reader is still running: the reader may hold the hub's
+  close. Let the reader end the session.
 - Only the caller's own close counts as the caller closing. Python's redial
   cleanup goes through the same `close()`, also when it belongs to another
   send running at the same time; it is counted apart.
@@ -157,6 +160,10 @@ health` printed `ok` whenever the close had not arrived yet.
   and a refused link is not a state to poll again; any other drop stays a
   not-ok snapshot. `doctor()` fails its connect check with the refusal as the
   detail.
+- A link that looks up while the verdict could not be had (the wait failed,
+  or a redial put a new session under the check) is not healthy either.
+  Python reports it as connected, not ok, with "not confirmed" as the error.
+  Take the snapshot first and read the verdict after.
 - A command that prints the result exits non-zero. Python's `--json health`
   names the refusal's class in an `error` member. `--json doctor` does not: its
   report has only `name`, `ok`, `detail` and `duration_ms` per check, so the

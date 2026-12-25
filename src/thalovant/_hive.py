@@ -1149,7 +1149,12 @@ class AsyncHiveMindTransport:
         if carrier is self._carrier:
             self._transport_connected = False
             self._fail_connection(error)
-            self._end_session()
+            reader = self._reader
+            if reader is None or reader.done():
+                self._end_session()
+            # Else the reader ends the session, once the socket closed below
+            # lets it go: it may hold the hub's close, and with it the reason
+            # this write failed.
             self.stopped.set()
             spawn(carrier.close_socket(), None)
 
