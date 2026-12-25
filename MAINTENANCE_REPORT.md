@@ -1,5 +1,13 @@
 # Maintenance Report
 
+## 2026-12-25: CI runs one test process per core
+
+Changed: `.github/workflows/ci.yml` only (job `test`). No source and no `pyproject.toml`: `pytest-xdist` 3.8.0 is installed by the job. Why: the job spent 412 of its 440 seconds in `python -m pytest -q`, one process on a four-core runner, on five Python versions, on every pull request commit and again on `main`. It now runs `pytest -q -n auto --dist loadfile`: a test file is never split between two processes.
+
+Verification: pull request #137, two full runs. `Run tests` took 134 to 204 s on the five versions (412 s before); the jobs 2 min 31 s to 3 min 49 s (6.1 to 6.6 min before). Not covered: `publish.yml`, `auto-release.yml` and `sdk-parity.yml` still run the suite in one process.
+
+Transparency Report: AI model Claude Fable 5.2 (Claude Code). Actions: the workflow change and this note. Oversight: task set by the owner; CI on the PR; no line-by-line human review.
+
 ## 2026-12-25: review comments left open on merged pull requests
 
 Changed: `src/thalovant/_question.py` (`SendGate`, `AskBudget`, the marks on a question never sent), `_hive.py` and `_link.py` (the gate is asked under the send lock), `client.py` and `session.py` (one deadline, one window, a question withdrawn without its link), `errors.py` (`_TooLateError`, private), `protocols.py` and `control.py` (redaction), `identity.py` (a blank port), `tests/test_question_deadlines.py` (new), `tests/test_identity.py`, `tests/test_control.py` (one expectation changed: a URL that does not parse in a hub map is cut, no longer kept with its credentials; one new test for the printed form of a create result), `contracts/sdk-parity.json`, `docs/question-deadlines-porting.md` (new), `docs/reference/client.md`, CHANGELOG (also the release dates of headings that still said "Unreleased"), FAQ, AUDIT. Of twenty-six open comments fourteen were already fixed, eleven needed a change (one of them partly fixed before) and one is kept. Account in `AUDIT.md`.
