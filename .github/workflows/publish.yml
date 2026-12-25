@@ -33,6 +33,7 @@ jobs:
     needs: sdk-parity
     name: Build and publish
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment:
       name: pypi
       url: https://pypi.org/p/thalovant

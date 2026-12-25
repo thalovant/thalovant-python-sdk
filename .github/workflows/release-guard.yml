@@ -11,10 +11,17 @@ env:
 permissions:
   contents: read
 
+# A newer commit of a pull request replaces the run of the older one. Other
+# runs get a group of their own, so a push or a release is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   version:
     name: Check SDK release plan
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
