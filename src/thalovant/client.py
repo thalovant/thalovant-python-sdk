@@ -438,6 +438,8 @@ class AsyncThalovantClient:
         # Counts the caller's own close() calls, which end a question's wait;
         # the closes a retry makes itself do not.
         self._caller_closes = 0
+        #: How many of those were a send's own cleanup before a redial.
+        self._retry_closes = 0
         # Read from the caller's thread by the sync client, so guarded.
         self._reply_ids_lock = threading.Lock()
         self._active_reply_ids: set[tuple[str, str]] = set()
@@ -2408,6 +2410,7 @@ class AsyncThalovantClient:
                 last_error = exc
                 if attempt + 1 >= attempts:
                     break
+                self._retry_closes += 1
                 await self.close()
             else:
                 # Publication can succeed remotely even if its local write
@@ -2436,13 +2439,17 @@ class AsyncThalovantClient:
         hub having confirmed anything. A refusal the hub had already sent is
         still raised: closing the client does not turn it into a success.
         """
-        closes = self._caller_closes
+        closes = self._closes_by_the_caller()
+        verdict: Any = None
 
         async def write() -> Any:
-            # Counted from here: a retry in _with_reconnect closes the failed
-            # link through close() too, and that is not the caller ending it.
-            nonlocal closes
-            closes = self._caller_closes
+            # Both taken here, for the session connect() has just returned
+            # for: the closes counted from the write on, and the verdict of
+            # the session the frame goes out on. What the transport moves on
+            # to while the write or the wait is under way is another session.
+            nonlocal closes, verdict
+            closes = self._closes_by_the_caller()
+            verdict = self._link.verdict()
             try:
                 return await operation()
             except ThalovantHubRefusedError:
@@ -2450,25 +2457,34 @@ class AsyncThalovantClient:
             except ThalovantConnectionError:
                 # The close that refuses the session can land between the
                 # handshake and the write: the same verdict, not "not
-                # connected". Asked here, of the session connect() has just
-                # returned for: a dial that never started (the retry loop's
-                # own failures) is never given an earlier session's refusal.
-                refusal = self._link.refusal()
+                # connected". A dial that never started (the retry loop's own
+                # failures) never gets here, so it is never given an earlier
+                # session's refusal.
+                refusal = self._link.refusal(verdict)
                 if refusal is None:
                     raise
                 raise refusal from None
 
         result = await self._with_reconnect(write)
         try:
-            await self._link.settle()
+            await self._link.settle(verdict)
         except ThalovantHubRefusedError:
             # The hub's verdict stands, whoever is closing the client meanwhile.
             raise
         except ThalovantConnectionError:
-            if self._closing or self._caller_closes != closes:
+            if self._closes_by_the_caller() != closes:
                 return result
             raise
         return result
+
+    def _closes_by_the_caller(self) -> int:
+        """How many times the caller has closed this client.
+
+        A send that redials closes the failed link through ``close()`` too
+        (``_with_reconnect``); that is the SDK cleaning up, and must not end
+        another send's wait as if the caller had hung up.
+        """
+        return self._caller_closes - self._retry_closes
 
     async def _raise_if_transport_stopped(self, timeout: float | None = None) -> None:
         state = await self._link.probe(timeout)

@@ -79,19 +79,32 @@ Traps found in review of the Python change:
   link is current.
 - "Still up when the window ends" is only true once the reader has had its
   turn. If the program held the event loop (or the reading thread was starved)
-  past the window, the timer and a close that arrived long before are handled
-  together, and a timer that looks at a "connected" flag only the reader
-  clears accepts a refused link. Python fires its timer 20 ms early and
-  accepts in a second step at the window's end, after the loop has turned.
-  A runtime whose socket exposes "close received" can check that instead.
-- Keep the verdict with the session it ended, not in a flag on the transport.
-  A redial or a disconnect that starts as the close arrives moves the
-  transport on, and a waiter that then reads the current state gets a generic
-  error or nothing. The same key answers "did the hub refuse the session this
-  write was on": never give a later failure (a dial that did not start) the
-  refusal of an earlier session.
+  around the window's end, the timer and a close that arrived in time are
+  handled together, and a timer that looks at a "connected" flag only the
+  reader clears accepts a refused link. A second timer a few milliseconds
+  later has the same hole when the loop is held between the two. Order the
+  decision after the reader instead of after a time: Python lets the loop turn
+  eight times after the timer (the socket hands a close to the reader in one
+  to three) and accepts only if the socket and the reader still say open. A
+  runtime that reads on its own thread can ask the reader to confirm, or check
+  "close received" on the socket.
+- Keep the verdict with the session it ended, one object per session, not in a
+  flag or a single slot on the transport. A redial or a disconnect that starts
+  as the close arrives moves the transport on, and a waiter that then reads
+  the current state gets a generic error, a later session's verdict, or
+  nothing.
+- The send takes hold of its session's verdict before the write and asks that
+  one afterwards. The write can finish, the hub's refusal be read and the
+  caller close the client, all before the send looks: asked about "the current
+  session" it finds none, and the caller's close then made it return as sent.
+  For the same reason, never give a later failure (a dial that did not start)
+  the refusal of an earlier session.
 - A caller closing the client ends the wait quietly only when the hub has said
-  nothing. A refusal already received is still raised.
+  nothing. A refusal already received is still raised. Wake the waiters when
+  the teardown starts, not when its cleanup is done.
+- Only the caller's own close counts as the caller closing. Python's redial
+  cleanup goes through the same `close()`, also when it belongs to another
+  send running at the same time; it is counted apart.
 
 ## What to raise
 
@@ -135,8 +148,11 @@ health` printed `ok` whenever the close had not arrived yet.
   and a refused link is not a state to poll again; any other drop stays a
   not-ok snapshot. `doctor()` fails its connect check with the refusal as the
   detail.
-- A command that prints the result exits non-zero, and its machine-readable
-  output names the refusal's class.
+- A command that prints the result exits non-zero. Python's `--json health`
+  names the refusal's class in an `error` member. `--json doctor` does not: its
+  report has only `name`, `ok`, `detail` and `duration_ms` per check, so the
+  refusal is the failed check's `detail` text. Give a diagnostic report a
+  class member if your SDK's report type has room for one.
 - A diagnostic command should open the connection itself. If the program
   connects before the command runs, a refusal seen during connect ends the
   program before the report is printed.
@@ -144,8 +160,8 @@ health` printed `ok` whenever the close had not arrived yet.
 ## Where to put the wait
 
 Python waits in the send, after the write (`AsyncThalovantClient._publish` in
-`src/thalovant/client.py`, `AsyncHiveMindTransport.settle` and `.refusal` in
-`src/thalovant/_hive.py`). `connect()`, `ask()` and reconnection keep their
+`src/thalovant/client.py`, `AsyncHiveMindTransport.settle`, `.verdict` and
+`_Verdict` in `src/thalovant/_hive.py`). `connect()`, `ask()` and reconnection keep their
 timing.
 
 Waiting in `connect()` instead is also correct, and simpler: every caller then

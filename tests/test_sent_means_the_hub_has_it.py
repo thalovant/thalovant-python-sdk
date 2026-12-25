@@ -314,9 +314,12 @@ def test_a_refusal_after_a_second_dial_is_still_raised(tmp_path: Path, monkeypat
 def test_a_window_that_runs_out_during_a_teardown_is_not_acceptance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A disconnect cancels the window's timer before its close is done; time passing then proves nothing."""
+    """A disconnect cancels the window's timer before its close is done; time passing then proves nothing.
 
-    async def exercise() -> BaseException:
+    Nor is it waited for: the wait ends when the teardown starts, however long the cleanup takes.
+    """
+
+    async def exercise() -> tuple[BaseException, float]:
         hub = FakeHub()
         await hub.start()
         client = AsyncThalovantClient(
@@ -335,17 +338,20 @@ def test_a_window_that_runs_out_during_a_teardown_is_not_acceptance(
             monkeypatch.setattr(transport, "_close_carrier_once", slow_close)
             waiting = asyncio.ensure_future(transport.settle())
             await asyncio.sleep(0)
+            started = time.monotonic()
             teardown = asyncio.ensure_future(transport._disconnect(retry_failed=False))
             with pytest.raises(ThalovantConnectionError) as caught:
                 await asyncio.wait_for(waiting, 10)
+            waited = time.monotonic() - started
             await teardown
-            return caught.value
+            return caught.value, waited
         finally:
             await client.close()
             await hub.stop()
 
-    error = asyncio.run(exercise())
+    error, waited = asyncio.run(exercise())
     assert not isinstance(error, ThalovantHubRefusedError), repr(error)
+    assert waited < _hive.REFUSAL_SETTLE_MS / 1000 / 2, waited
 
 
 def test_a_held_up_event_loop_does_not_turn_a_refusal_into_sent(tmp_path: Path) -> None:
@@ -377,6 +383,47 @@ def test_a_held_up_event_loop_does_not_turn_a_refusal_into_sent(tmp_path: Path) 
         error = asyncio.run(exercise())
     finally:
         running.close()
+    assert isinstance(error, ThalovantClientKeyRejectedError), repr(error)
+
+
+def test_a_loop_held_up_as_the_window_ends_does_not_pass_over_the_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The window's timer has run, the program then holds the loop, and the hub's close arrives meanwhile."""
+    running = HubThread()
+    try:
+        identity = running.hub.identity(running.hub.register())
+        satellite = ThalovantClient(identity, noise_state_dir=str(tmp_path / "satellite"), auto_reconnect=False)
+        satellite.connect(timeout=10)
+        satellite.close()
+        window = _hive.REFUSAL_SETTLE_MS / 1000
+        running.hub.key_refusal_code = 1008
+        running.hub.key_refusal_reads = 1
+        running.hub.key_refusal_delay = window + 0.1
+        window_closing = _hive.AsyncHiveMindTransport._window_closing
+        held: list[float] = []
+
+        def window_closing_then_busy(*args: Any, **kwargs: Any) -> None:
+            window_closing(*args, **kwargs)
+            if not held:
+                held.append(0.4)
+                time.sleep(held[0])  # the loop does not turn while the close comes in
+
+        monkeypatch.setattr(_hive.AsyncHiveMindTransport, "_window_closing", window_closing_then_busy)
+
+        async def exercise() -> BaseException:
+            client = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "tool"), auto_reconnect=False)
+            try:
+                with pytest.raises(ThalovantConnectionError) as caught:
+                    await asyncio.wait_for(client.emit("ovos.utterance.handle", {"utterances": [UTTERANCE]}), 20)
+                return caught.value
+            finally:
+                await client.close()
+
+        error = asyncio.run(exercise())
+    finally:
+        running.close()
+    assert held, "the window's timer never ran"
     assert isinstance(error, ThalovantClientKeyRejectedError), repr(error)
 
 
@@ -440,6 +487,111 @@ def test_closing_the_client_does_not_hide_a_refusal_the_hub_already_sent(
 
     error = asyncio.run(exercise())
     assert isinstance(error, ThalovantClientKeyRejectedError), repr(error)
+
+
+def test_a_refusal_read_before_the_send_looks_is_not_hidden_by_the_callers_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Written, refused, closed by the caller, and only then does the send look: it asks about its own session."""
+
+    async def exercise() -> BaseException:
+        hub, identity = await _hub_that_refuses_from_afar(tmp_path, code=1008, reads=2)
+        client = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "tool"))
+        try:
+            await client.connect(timeout=10)
+            transport = _transport(client)
+            noted = asyncio.Event()
+            note = transport._note_refusal
+
+            def note_and_tell(*args: Any, **kwargs: Any) -> None:
+                note(*args, **kwargs)
+                noted.set()
+
+            monkeypatch.setattr(transport, "_note_refusal", note_and_tell)
+            write = client._link.emit_event
+
+            async def write_then_the_rest_happens_first(*args: Any, **kwargs: Any) -> Any:
+                result = await write(*args, **kwargs)
+                await asyncio.wait_for(noted.wait(), 5)  # the reader has the hub's close
+                await client.close()  # and the caller hangs up
+                return result
+
+            monkeypatch.setattr(client._link, "emit_event", write_then_the_rest_happens_first)
+            with pytest.raises(ThalovantConnectionError) as caught:
+                await asyncio.wait_for(client.emit("ovos.utterance.handle", {"utterances": [UTTERANCE]}), 20)
+            return caught.value
+        finally:
+            await client.close()
+            await hub.stop()
+
+    error = asyncio.run(exercise())
+    assert isinstance(error, ThalovantClientKeyRejectedError), repr(error)
+
+
+def test_each_session_keeps_its_own_verdict(tmp_path: Path) -> None:
+    """A second refused session does not take the first one's refusal from whoever still waits on it."""
+
+    async def exercise() -> tuple[BaseException, BaseException, bool]:
+        hub, identity = await _hub_that_refuses_from_afar(tmp_path, code=1008, reads=1)
+        client = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "tool"), auto_reconnect=False)
+        try:
+            transport = _transport(client)
+            verdicts = []
+            for _ in range(2):
+                await client.connect(timeout=10)
+                verdicts.append(transport.verdict())
+                await asyncio.wait_for(verdicts[-1].settled.wait(), 5)
+                await client.close()
+            first, second = verdicts
+            with pytest.raises(ThalovantConnectionError) as of_the_first:
+                await transport.settle(first)
+            with pytest.raises(ThalovantConnectionError) as of_the_second:
+                await transport.settle(second)
+            return of_the_first.value, of_the_second.value, first is second
+        finally:
+            await client.close()
+            await hub.stop()
+
+    of_the_first, of_the_second, same = asyncio.run(exercise())
+    assert not same
+    assert isinstance(of_the_first, ThalovantClientKeyRejectedError), repr(of_the_first)
+    assert isinstance(of_the_second, ThalovantClientKeyRejectedError), repr(of_the_second)
+    assert of_the_first is not of_the_second
+
+
+def test_another_sends_cleanup_before_a_redial_is_not_the_caller_closing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One send waits for the hub; another fails its dial and cleans up through ``close()``. Nobody hung up."""
+
+    async def exercise() -> tuple[BaseException, BaseException]:
+        hub = FakeHub()
+        await hub.start()
+        client = AsyncThalovantClient(hub.identity(hub.register()), noise_state_dir=str(tmp_path / "noise"))
+        try:
+            await client.connect(timeout=10)
+            waiting = asyncio.ensure_future(client.emit("ovos.utterance.handle", {"utterances": [UTTERANCE]}))
+            session = await asyncio.wait_for(hub.new_session.get(), 5)
+            await asyncio.wait_for(session.received.get(), 5)  # written, and now waiting out the window
+            assert not waiting.done()
+
+            async def nobody_answers(*_args: Any, **_kwargs: Any) -> None:
+                raise ThalovantConnectionError("nobody answered the dial")
+
+            # Stands in for a link that dropped and a hub that is now away.
+            monkeypatch.setattr(client, "connect", nobody_answers)
+            with pytest.raises(ThalovantConnectionError) as second:
+                await asyncio.wait_for(client.emit("ovos.utterance.handle", {"utterances": [UTTERANCE]}), 20)
+            with pytest.raises(ThalovantConnectionError) as first:
+                await asyncio.wait_for(waiting, 5)
+            return first.value, second.value
+        finally:
+            await client.close()
+            await hub.stop()
+
+    first, second = asyncio.run(exercise())
+    assert "before the hub had confirmed the session" in str(first), repr(first)
+    assert not isinstance(second, ThalovantHubRefusedError), repr(second)
 
 
 def test_a_dial_that_never_started_is_not_given_the_last_sessions_refusal(
