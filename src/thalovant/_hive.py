@@ -93,6 +93,13 @@ REFUSAL_SETTLE_MS = 750
 #: How late a transport may learn a close's code and still have it count.
 #: Some (URLSession) report that the socket closed before they report how.
 CLOSE_CODE_GRACE_MS = 250
+#: The last part of the refusal window, kept back for the reader. A timer
+#: that is due and a close that is waiting on the socket are handled in the
+#: same turn of the event loop, and the task that reads the close runs after
+#: it. So the window's timer fires this much early and only its second step,
+#: at the window's end, believes a link that is still up: on a loop that was
+#: held up the reader has run by then.
+_READER_TURN_MS = 20
 _NO_STATUS = 1005
 
 
@@ -309,6 +316,9 @@ class AsyncHiveMindTransport:
         #: of the handshake alone does not say; see settle().
         self.accepted = asyncio.Event()
         self._settle_timer: asyncio.TimerHandle | None = None
+        #: The refusal the reader noted, with the generation of the session
+        #: it ended: settle() raises it for that session only.
+        self._verdict: tuple[int, ThalovantHubRefusedError] | None = None
 
     # -- identity of the connection -------------------------------------------
 
@@ -682,13 +692,20 @@ class AsyncHiveMindTransport:
                 raise
             raise self._connect_error(exc) from exc
 
-    def _note_refusal(self, refused: bool) -> None:
-        """Record how the live session ended: refused, and whether its own key was."""
+    def _note_refusal(self, refused: bool, generation: int | None = None) -> None:
+        """Record how the live session ended: refused, and whether its own key was.
+
+        *generation* is the session the reader saw end. Its refusal is kept
+        with it, so a wait on that session raises it even when a redial has
+        moved the transport on by the time the wait resumes.
+        """
         from . import _noise
 
         self.closed_refused = refused
         protocol = self._protocol
         self.closed_key_rejected = bool(refused and protocol is not None and protocol.pattern == _noise.PATTERN_XX)
+        if refused and generation is not None and not self.accepted.is_set():
+            self._verdict = (generation, refusal_after_handshake(self))
 
     def _begin_settling(self, carrier: Any, generation: int) -> None:
         """Start the doubt a finished handshake leaves, or end it at once.
@@ -712,8 +729,22 @@ class AsyncHiveMindTransport:
             self.accepted.set()
             return
         self._settle_timer = asyncio.get_running_loop().call_later(
-            REFUSAL_SETTLE_MS / 1000, self._accept_kept_link, generation
+            (REFUSAL_SETTLE_MS - _READER_TURN_MS) / 1000, self._window_closing, generation
         )
+
+    def _window_closing(self, generation: int) -> None:
+        """The refusal window is nearly over: let the reader run once more before believing the link.
+
+        On an event loop that was held up, this timer and a close the hub
+        sent long ago are handled in the same turn, the reader's task after
+        both. Accepting here would call a refused link kept. The second step
+        runs after the loop has turned again (see ``_READER_TURN_MS``).
+        """
+        self._settle_timer = None
+        if generation == self._generation and self._transport_connected:
+            self._settle_timer = asyncio.get_running_loop().call_later(
+                _READER_TURN_MS / 1000, self._accept_kept_link, generation
+            )
 
     def _accept_kept_link(self, generation: int) -> None:
         """The refusal window ended with the link still up: the hub kept the session."""
@@ -747,11 +778,16 @@ class AsyncHiveMindTransport:
             accepted = asyncio.ensure_future(self.accepted.wait())
             stopped = asyncio.ensure_future(self.stopped.wait())
             try:
-                # The window's own timer sets ``accepted``; the timeout only
-                # keeps a session that somehow has none from waiting for ever.
-                await asyncio.wait(
-                    (accepted, stopped), timeout=REFUSAL_SETTLE_MS / 1000, return_when=asyncio.FIRST_COMPLETED
-                )
+                while True:
+                    # The window's own timer sets ``accepted``. The timeout
+                    # only keeps a session that has no timer from waiting for
+                    # ever; one whose timer is still to run (the loop was
+                    # held up) is waited for again.
+                    done, _ = await asyncio.wait(
+                        (accepted, stopped), timeout=REFUSAL_SETTLE_MS / 1000, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if done or generation != self._generation or self._settle_timer is None:
+                        break
             finally:
                 accepted.cancel()
                 stopped.cancel()
@@ -761,16 +797,22 @@ class AsyncHiveMindTransport:
             # its close is done, so time passing then proves nothing.
             if generation == self._generation and self.accepted.is_set():
                 return
-        if generation == self._generation and self.closed_refused:
-            raise refusal_after_handshake(self)
+        verdict = self._verdict
+        if verdict is not None and verdict[0] == generation:
+            raise verdict[1]
         raise ThalovantConnectionError(
             "The hub link closed right after the handshake, before the hub had confirmed the session."
         )
 
     def refusal(self) -> ThalovantHubRefusedError | None:
-        """The hub's refusal of the last session, when it ended as one before the hub accepted it."""
-        if self.stopped.is_set() and self.closed_refused and not self.accepted.is_set():
-            return refusal_after_handshake(self)
+        """The hub's refusal of the current session, when that is how it ended.
+
+        Of the session last dialled only: once a new dial has started, what
+        the one before it ended with is no longer said.
+        """
+        verdict = self._verdict
+        if verdict is not None and verdict[0] == self._generation:
+            return verdict[1]
         return None
 
     def _check(self, generation: int) -> None:
@@ -850,7 +892,7 @@ class AsyncHiveMindTransport:
                 try:
                     raw = await carrier.receive(None, handshake=False)
                 except _Closed as closed:
-                    self._note_refusal(closed.refused and not authenticated)
+                    self._note_refusal(closed.refused and not authenticated, generation)
                     error = ThalovantConnectionError(
                         f"HiveMind {self.carrier_name} connection closed ({closed.code})."
                     )
@@ -869,7 +911,7 @@ class AsyncHiveMindTransport:
             error = exc
             # An HTTPS poll answered 401 or 403: the hub's listener refusing
             # the session, as a WebSocket close with a refusal code does.
-            self._note_refusal(isinstance(exc, ThalovantHubRefusedError) and not authenticated)
+            self._note_refusal(isinstance(exc, ThalovantHubRefusedError) and not authenticated, generation)
         finally:
             if generation == self._generation and self._transport_connected:
                 self._transport_connected = False

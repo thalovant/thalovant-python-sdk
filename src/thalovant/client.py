@@ -2433,7 +2433,8 @@ class AsyncThalovantClient:
 
         A link the caller closes meanwhile ends the wait without an error:
         that is not the hub's answer, and the call then returns without the
-        hub having confirmed anything.
+        hub having confirmed anything. A refusal the hub had already sent is
+        still raised: closing the client does not turn it into a success.
         """
         closes = self._caller_closes
 
@@ -2442,21 +2443,27 @@ class AsyncThalovantClient:
             # link through close() too, and that is not the caller ending it.
             nonlocal closes
             closes = self._caller_closes
-            return await operation()
-
-        try:
-            result = await self._with_reconnect(write)
-        except (ThalovantHubRefusedError, ThalovantHubKeyChangedError):
-            raise
-        except ThalovantConnectionError:
-            # The close that refuses the session can land between the
-            # handshake and the write: the same verdict, not "not connected".
-            refusal = self._link.refusal()
-            if refusal is None:
+            try:
+                return await operation()
+            except ThalovantHubRefusedError:
                 raise
-            raise refusal from None
+            except ThalovantConnectionError:
+                # The close that refuses the session can land between the
+                # handshake and the write: the same verdict, not "not
+                # connected". Asked here, of the session connect() has just
+                # returned for: a dial that never started (the retry loop's
+                # own failures) is never given an earlier session's refusal.
+                refusal = self._link.refusal()
+                if refusal is None:
+                    raise
+                raise refusal from None
+
+        result = await self._with_reconnect(write)
         try:
             await self._link.settle()
+        except ThalovantHubRefusedError:
+            # The hub's verdict stands, whoever is closing the client meanwhile.
+            raise
         except ThalovantConnectionError:
             if self._closing or self._caller_closes != closes:
                 return result

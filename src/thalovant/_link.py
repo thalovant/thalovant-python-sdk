@@ -88,7 +88,7 @@ class NativeLink:
         await self.transport.settle()
 
     def refusal(self) -> BaseException | None:
-        """The hub's refusal of the last session, when that is how it ended."""
+        """The hub's refusal of the current session, when that is how it ended."""
         return self.transport.refusal()
 
     def stopped(self) -> asyncio.Event | None:

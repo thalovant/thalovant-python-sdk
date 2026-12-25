@@ -348,6 +348,128 @@ def test_a_window_that_runs_out_during_a_teardown_is_not_acceptance(
     assert not isinstance(error, ThalovantHubRefusedError), repr(error)
 
 
+def test_a_held_up_event_loop_does_not_turn_a_refusal_into_sent(tmp_path: Path) -> None:
+    """The program was busy past the window; the hub's close was on the socket all along."""
+    running = HubThread()
+    try:
+        identity = running.hub.identity(running.hub.register())
+        satellite = ThalovantClient(identity, noise_state_dir=str(tmp_path / "satellite"), auto_reconnect=False)
+        satellite.connect(timeout=10)
+        satellite.close()
+        running.hub.key_refusal_code = 1008
+        running.hub.key_refusal_reads = 1
+        running.hub.key_refusal_delay = 0.3
+
+        async def exercise() -> BaseException:
+            client = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "tool"), auto_reconnect=False)
+            try:
+                await client.connect(timeout=10)
+                # Not a wait: the loop does not turn, so the window's timer and
+                # the close are both overdue when it next does.
+                time.sleep(_hive.REFUSAL_SETTLE_MS / 1000 + 0.25)  # noqa: ASYNC251
+                assert not _transport(client).accepted.is_set()
+                with pytest.raises(ThalovantConnectionError) as caught:
+                    await asyncio.wait_for(client.emit("ovos.utterance.handle", {"utterances": [UTTERANCE]}), 20)
+                return caught.value
+            finally:
+                await client.close()
+
+        error = asyncio.run(exercise())
+    finally:
+        running.close()
+    assert isinstance(error, ThalovantClientKeyRejectedError), repr(error)
+
+
+def _then(
+    transport: Any, monkeypatch: pytest.MonkeyPatch, follow: Callable[[], Awaitable[Any]]
+) -> list[asyncio.Future[Any]]:
+    """Start *follow* at the moment the reader has noted how the session ended; returns what it started."""
+    note = transport._note_refusal
+    started: list[asyncio.Future[Any]] = []
+
+    def note_and_follow(*args: Any, **kwargs: Any) -> None:
+        note(*args, **kwargs)
+        started.append(asyncio.ensure_future(follow()))
+
+    monkeypatch.setattr(transport, "_note_refusal", note_and_follow)
+    return started
+
+
+def test_a_refusal_keeps_its_name_when_the_link_is_torn_down_under_the_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A redial or a disconnect that starts as the close arrives moves the transport on; the verdict stays."""
+
+    async def exercise() -> BaseException:
+        hub, identity = await _hub_that_refuses_from_afar(tmp_path, code=1008, reads=1)
+        client = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "tool"), auto_reconnect=False)
+        try:
+            await client.connect(timeout=10)
+            transport = _transport(client)
+            teardown = _then(transport, monkeypatch, lambda: transport._disconnect(retry_failed=False))
+            with pytest.raises(ThalovantConnectionError) as caught:
+                await asyncio.wait_for(transport.settle(), 10)
+            await asyncio.gather(*teardown)
+            return caught.value
+        finally:
+            await client.close()
+            await hub.stop()
+
+    error = asyncio.run(exercise())
+    assert isinstance(error, ThalovantClientKeyRejectedError), repr(error)
+
+
+def test_closing_the_client_does_not_hide_a_refusal_the_hub_already_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A close by the caller ends the wait quietly, but not once the hub has answered no."""
+
+    async def exercise() -> BaseException:
+        hub, identity = await _hub_that_refuses_from_afar(tmp_path, code=1008, reads=2)
+        client = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "tool"))
+        try:
+            await client.connect(timeout=10)
+            closing = _then(_transport(client), monkeypatch, client.close)
+            with pytest.raises(ThalovantConnectionError) as caught:
+                await asyncio.wait_for(client.emit("ovos.utterance.handle", {"utterances": [UTTERANCE]}), 20)
+            await asyncio.gather(*closing)
+            return caught.value
+        finally:
+            await client.close()
+            await hub.stop()
+
+    error = asyncio.run(exercise())
+    assert isinstance(error, ThalovantClientKeyRejectedError), repr(error)
+
+
+def test_a_dial_that_never_started_is_not_given_the_last_sessions_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first send was refused. The second never reached the hub: that is another failure."""
+
+    async def exercise() -> tuple[BaseException, BaseException]:
+        hub, identity = await _hub_that_pinned_another_key(tmp_path, code=1008, reads=2)
+        client = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "tool"), auto_reconnect=False)
+        try:
+            with pytest.raises(ThalovantConnectionError) as refused:
+                await asyncio.wait_for(client.emit("ovos.utterance.handle", {"utterances": [UTTERANCE]}), 20)
+
+            async def no_dial(*_args: Any, **_kwargs: Any) -> None:
+                raise ThalovantConnectionError("A connection lifecycle operation is already in progress.")
+
+            monkeypatch.setattr(client, "connect", no_dial)
+            with pytest.raises(ThalovantConnectionError) as failed:
+                await asyncio.wait_for(client.emit("ovos.utterance.handle", {"utterances": [UTTERANCE]}), 20)
+            return refused.value, failed.value
+        finally:
+            await client.close()
+            await hub.stop()
+
+    refused, failed = asyncio.run(exercise())
+    assert isinstance(refused, ThalovantClientKeyRejectedError), repr(refused)
+    assert not isinstance(failed, ThalovantHubRefusedError), repr(failed)
+
+
 def test_over_https_the_refusal_is_raised_as_it_is(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """HTTPS answers each request, so connect() already knew; emit wrapped it in a transport failure."""
     hub = HttpsHub(tmp_path)

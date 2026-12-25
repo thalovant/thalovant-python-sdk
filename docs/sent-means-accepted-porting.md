@@ -67,15 +67,31 @@ there is no wait at all.
 Do not write the frame a second time when the link closes during the wait.
 The hub may have taken the first one.
 
-Two traps found in review of the Python change:
+Traps found in review of the Python change:
 
 - If the send redials after a failed connect and cleans up through the same
   `close()` a caller uses, do not take that cleanup for the caller hanging up.
   Python counted closes from before the dial and then swallowed the refusal
   of the second link.
-- A wait that runs out of time is acceptance only if the same link is still
-  up. During a teardown the window's timer is already cancelled and time
-  passing proves nothing.
+- A wait that runs out of time is not acceptance; only the signals are. During
+  a teardown the window's timer is already cancelled, and time passing proves
+  nothing. Check the signal for the link the call waited on, not for whichever
+  link is current.
+- "Still up when the window ends" is only true once the reader has had its
+  turn. If the program held the event loop (or the reading thread was starved)
+  past the window, the timer and a close that arrived long before are handled
+  together, and a timer that looks at a "connected" flag only the reader
+  clears accepts a refused link. Python fires its timer 20 ms early and
+  accepts in a second step at the window's end, after the loop has turned.
+  A runtime whose socket exposes "close received" can check that instead.
+- Keep the verdict with the session it ended, not in a flag on the transport.
+  A redial or a disconnect that starts as the close arrives moves the
+  transport on, and a waiter that then reads the current state gets a generic
+  error or nothing. The same key answers "did the hub refuse the session this
+  write was on": never give a later failure (a dial that did not start) the
+  refusal of an earlier session.
+- A caller closing the client ends the wait quietly only when the hub has said
+  nothing. A refusal already received is still raised.
 
 ## What to raise
 
