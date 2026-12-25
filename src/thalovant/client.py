@@ -933,10 +933,11 @@ class AsyncThalovantClient:
         with a ``transport=`` of the caller's no refusal can be seen.
         """
         await self.connect()
-        return await self._health_once_settled()
+        await self._settle_for_health()
+        return self._link.healthcheck()
 
-    async def _health_once_settled(self) -> ThalovantHealth:
-        """The link's snapshot once the hub's verdict on it is in; raises the hub's refusal."""
+    async def _settle_for_health(self) -> None:
+        """Wait for the hub's verdict on the link before its snapshot is taken; raises the hub's refusal."""
         try:
             await self._link.settle()
         except ThalovantHubRefusedError:
@@ -944,7 +945,6 @@ class AsyncThalovantClient:
         except ThalovantConnectionError:
             # A drop, or the caller closing: the snapshot says which state the link is in.
             pass
-        return self._link.healthcheck()
 
     async def _settle_link(self) -> None:
         """Wait for the hub's verdict on the link ``connect()`` just returned; see ``Link.settle``."""
@@ -2457,13 +2457,19 @@ class AsyncThalovantClient:
             except ThalovantConnectionError:
                 # The close that refuses the session can land between the
                 # handshake and the write: the same verdict, not "not
-                # connected". A dial that never started (the retry loop's own
-                # failures) never gets here, so it is never given an earlier
-                # session's refusal.
-                refusal = self._link.refusal(verdict)
-                if refusal is None:
-                    raise
-                raise refusal from None
+                # connected". Asked of the session this write was for, and
+                # waited for when its reader is still taking the close in. A
+                # dial that never started (the retry loop's own failures)
+                # never gets here, so it is never given an earlier session's
+                # refusal.
+                if verdict is not None:
+                    try:
+                        await self._link.settle(verdict)
+                    except ThalovantHubRefusedError as refusal:
+                        raise refusal from None
+                    except ThalovantConnectionError:
+                        pass
+                raise
 
         result = await self._with_reconnect(write)
         try:
@@ -2812,7 +2818,10 @@ class ThalovantClient:
         :meth:`AsyncThalovantClient.healthcheck`.
         """
         self.connect()
-        return self._run(self._core._health_once_settled())
+        self._run(self._core._settle_for_health())
+        # On the caller's thread, as always: a transport of the caller's own
+        # may block in its health check, or take a lock its delivery thread holds.
+        return self._core._link.healthcheck()
 
     def doctor(self) -> ThalovantDoctorReport:
         """Run identity, endpoint, connection, and transport diagnostics.

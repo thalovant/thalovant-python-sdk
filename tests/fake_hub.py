@@ -109,6 +109,11 @@ class FakeHub:
         #: Seconds the close then takes to reach the client: the distance
         #: itself, for a client that sends nothing more and only waits.
         self.key_refusal_delay = 0.0
+        #: Seconds the connection then stays open under a close with no
+        #: status: Tornado ends it only once the client's own close frame is
+        #: back, a round trip later, and until then the client's socket holds
+        #: the close without handing it over.
+        self.key_refusal_linger = 0.0
         #: The frames it read and dropped that way.
         self.dropped_after_refusal = 0
         #: Answer the WebSocket upgrade with this HTTP status instead.
@@ -312,6 +317,8 @@ class FakeHub:
             await asyncio.sleep(self.key_refusal_delay)
         if self.key_refusal_code is None:
             await close_without_status(ws)
+            if self.key_refusal_linger:
+                await asyncio.sleep(self.key_refusal_linger)
         else:
             await ws.close(
                 code=self.key_refusal_code, message=b"client Noise static key contradicts the pinned key"

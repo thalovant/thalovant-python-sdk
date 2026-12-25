@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -27,11 +28,14 @@ import pytest
 import thalovant.cli as cli
 from carrier_hub import HttpsHub
 from fake_hub import FakeHub, HubThread
+from test_client import FakeTransport
+from test_client import identity as client_identity
 from thalovant import (
     AsyncThalovantClient,
     ThalovantClient,
     ThalovantClientKeyRejectedError,
     ThalovantConnectionError,
+    ThalovantHealth,
     ThalovantHubRefusedError,
     _hive,
 )
@@ -594,6 +598,113 @@ def test_another_sends_cleanup_before_a_redial_is_not_the_caller_closing(
     assert not isinstance(second, ThalovantHubRefusedError), repr(second)
 
 
+async def _hub_whose_close_takes_a_round_trip(tmp_path: Path, *, delay: float) -> tuple[FakeHub, Any]:
+    """A hub that refuses with no status and ends the connection only later, as Tornado does over a network."""
+    hub, identity = await _hub_that_pinned_another_key(tmp_path, code=None, reads=1)
+    hub.key_refusal_delay = delay
+    hub.key_refusal_linger = 0.6
+    return hub, identity
+
+
+def test_a_close_the_socket_is_still_answering_when_the_window_ends_is_waited_for(tmp_path: Path) -> None:
+    """A close with no status is handed over only when the hub ends the connection; the window ends before."""
+
+    async def exercise() -> BaseException:
+        hub, identity = await _hub_whose_close_takes_a_round_trip(
+            tmp_path, delay=_hive.REFUSAL_SETTLE_MS / 1000 - 0.1
+        )
+        client = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "tool"), auto_reconnect=False)
+        try:
+            with pytest.raises(ThalovantConnectionError) as caught:
+                await asyncio.wait_for(client.emit("ovos.utterance.handle", {"utterances": [UTTERANCE]}), 20)
+            return caught.value
+        finally:
+            await client.close()
+            await hub.stop()
+
+    error = asyncio.run(exercise())
+    assert isinstance(error, ThalovantClientKeyRejectedError), repr(error)
+
+
+def test_a_write_that_finds_the_socket_closing_waits_for_the_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The socket has the hub's close and has not handed it over: "not connected" is not the answer."""
+
+    async def exercise() -> BaseException:
+        hub, identity = await _hub_whose_close_takes_a_round_trip(tmp_path, delay=0.1)
+        client = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "tool"), auto_reconnect=False)
+        try:
+            await client.connect(timeout=10)
+            await asyncio.sleep(0.3)  # the close is in; the connection is not over yet
+            assert not _transport(client).verdict().settled.is_set()
+
+            async def already_connected(*_args: Any, **_kwargs: Any) -> None:
+                """The send's own connect() found the link up a moment ago."""
+
+            monkeypatch.setattr(client, "connect", already_connected)
+            with pytest.raises(ThalovantConnectionError) as caught:
+                await asyncio.wait_for(client.emit("ovos.utterance.handle", {"utterances": [UTTERANCE]}), 20)
+            return caught.value
+        finally:
+            await client.close()
+            await hub.stop()
+
+    error = asyncio.run(exercise())
+    assert isinstance(error, ThalovantClientKeyRejectedError), repr(error)
+
+
+def test_a_refusal_read_after_the_next_dial_began_still_names_the_key(tmp_path: Path) -> None:
+    """The next dial resets the protocol; what the session before it was refused for is kept with that session."""
+
+    async def exercise() -> BaseException:
+        hub, identity = await _hub_that_refuses_from_afar(tmp_path, code=1008, reads=1)
+        client = AsyncThalovantClient(identity, noise_state_dir=str(tmp_path / "tool"), auto_reconnect=False)
+        try:
+            await client.connect(timeout=10)
+            transport = _transport(client)
+            verdict = transport.verdict()
+            transport._protocol.reset()  # what a new dial does first, before the old reader has the close
+            with pytest.raises(ThalovantConnectionError) as caught:
+                await asyncio.wait_for(transport.settle(verdict), 10)
+            return caught.value
+        finally:
+            await client.close()
+            await hub.stop()
+
+    error = asyncio.run(exercise())
+    assert isinstance(error, ThalovantClientKeyRejectedError), repr(error)
+    assert error.key_folder == str(tmp_path / "tool")
+
+
+def test_a_link_opened_on_another_event_loop_is_not_waited_for_for_ever(tmp_path: Path) -> None:
+    """The window's timer belongs to the loop that opened the link; on another loop nothing would end the wait."""
+    running = HubThread()
+    first_loop = asyncio.new_event_loop()
+    try:
+        client = AsyncThalovantClient(
+            running.hub.identity(running.hub.register()), noise_state_dir=str(tmp_path / "noise"), auto_reconnect=False
+        )
+        first_loop.run_until_complete(client.connect(timeout=10))
+        try:
+
+            async def exercise() -> tuple[ThalovantHealth, float]:
+                started = time.monotonic()
+                with pytest.raises(ThalovantConnectionError):
+                    await asyncio.wait_for(_transport(client).settle(), 5)
+                health = await asyncio.wait_for(client.healthcheck(), 5)
+                return health, time.monotonic() - started
+
+            health, took = asyncio.run(exercise())
+        finally:
+            first_loop.run_until_complete(client.close())
+    finally:
+        first_loop.close()
+        running.close()
+    assert isinstance(health, ThalovantHealth)
+    assert took < 2
+
+
 def test_a_dial_that_never_started_is_not_given_the_last_sessions_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -703,6 +814,25 @@ def test_the_sync_healthcheck_and_doctor_say_it_too(tmp_path: Path) -> None:
     assert checks["connect"].detail.startswith("The hub refused this client's Noise key")
     assert "Re-pair, or share the key folder" in checks["connect"].detail
     assert not checks["transport"].ok
+
+
+def test_the_sync_healthcheck_asks_a_transport_of_the_callers_on_the_callers_thread() -> None:
+    """As before this change: such a transport may block there, or take a lock its own thread holds."""
+    asked_on: list[int] = []
+
+    class Transport(FakeTransport):
+        """A caller's transport that notes which thread asks for its health."""
+
+        def healthcheck(self) -> ThalovantHealth:
+            asked_on.append(threading.get_ident())
+            return super().healthcheck()
+
+    client = ThalovantClient(client_identity(), transport=Transport())
+    try:
+        assert client.healthcheck().connected
+    finally:
+        client.close()
+    assert asked_on == [threading.get_ident()]
 
 
 def test_doctor_fails_its_connect_check_on_a_refused_link(tmp_path: Path) -> None:

@@ -101,6 +101,10 @@ CLOSE_CODE_GRACE_MS = 250
 #: that a program holding the loop only delays the count and never lets it
 #: pass the reader.
 _READER_TURNS = 8
+#: The longest settle() waits for a verdict, whatever happens: the refusal
+#: window, plus the ten seconds a socket may take to hand over a close it has
+#: begun to answer (``ws_close``). Reaching it is an error, never acceptance.
+_VERDICT_WAIT_LIMIT_S = REFUSAL_SETTLE_MS / 1000 + 10.0
 _NO_STATUS = 1005
 
 
@@ -137,9 +141,13 @@ class _Verdict:
     the send is told nor when it is woken.
     """
 
-    __slots__ = ("accepted", "refusal", "settled")
+    __slots__ = ("accepted", "after_xx", "refusal", "settled")
 
-    def __init__(self) -> None:
+    def __init__(self, *, after_xx: bool) -> None:
+        #: Whether the session's handshake was XX: a refusal of it is then
+        #: the hub refusing this client's own key. Kept here because the
+        #: transport's protocol is reset by the next dial.
+        self.after_xx = after_xx
         #: Set once the hub is known to hold the session, or the session is over.
         self.settled = asyncio.Event()
         #: Whether the hub is known to have held it.
@@ -148,8 +156,11 @@ class _Verdict:
         self.refusal: ThalovantHubRefusedError | None = None
 
 
-def refusal_after_handshake(transport: Any) -> ThalovantHubRefusedError:
+def refusal_after_handshake(transport: Any, *, key_rejected: bool | None = None) -> ThalovantHubRefusedError:
     """What to raise when *transport*'s hub closed a link it had just authenticated.
+
+    *key_rejected* says whether that link's handshake was XX, for a session
+    other than the transport's last; by default the transport's own record.
 
     A hub that closes the moment an XX handshake ends, before it sends
     anything, has refused this client's own static key: hivemind-core pins
@@ -160,7 +171,9 @@ def refusal_after_handshake(transport: Any) -> ThalovantHubRefusedError:
     identity would keep its own. After KK -- which the hub could only
     complete with the key it pinned -- the same close is an ordinary refusal.
     """
-    if not getattr(transport, "closed_key_rejected", False):
+    if key_rejected is None:
+        key_rejected = bool(getattr(transport, "closed_key_rejected", False))
+    if not key_rejected:
         return ThalovantHubRefusedError(
             "The hub closed the link right after the handshake: it does not accept these credentials, or not yet."
         )
@@ -735,7 +748,7 @@ class AsyncHiveMindTransport:
         protocol = self._protocol
         self.closed_key_rejected = bool(refused and protocol is not None and protocol.pattern == _noise.PATTERN_XX)
         if refused and verdict is not None and not verdict.accepted:
-            verdict.refusal = refusal_after_handshake(self)
+            verdict.refusal = refusal_after_handshake(self, key_rejected=verdict.after_xx)
 
     def _begin_settling(self, carrier: Any) -> _Verdict:
         """Start the doubt a finished handshake leaves, or end it at once; returns the session's verdict.
@@ -752,9 +765,9 @@ class AsyncHiveMindTransport:
         """
         from . import _noise
 
-        verdict = _Verdict()
-        self._verdict = verdict
         protocol = self._protocol
+        verdict = _Verdict(after_xx=protocol is not None and protocol.pattern == _noise.PATTERN_XX)
+        self._verdict = verdict
         if getattr(carrier, "answers_each_send", False) or (
             protocol is not None and protocol.pattern == _noise.PATTERN_KK
         ):
@@ -830,17 +843,33 @@ class AsyncHiveMindTransport:
             verdict = self._verdict
         if verdict is None:
             raise ThalovantConnectionError("The hub link is not up: no session for the hub to have confirmed.")
-        while not verdict.settled.is_set():
+        if not verdict.settled.is_set():
+            loop = asyncio.get_running_loop()
+            if self.owner_loop is not loop:
+                # The session's timer and reader run on the loop that opened
+                # it; nothing settles it on this one.
+                raise ThalovantConnectionError(
+                    "The hub link was opened on another event loop; the hub's verdict on it cannot be awaited here."
+                )
+            limit = loop.time() + _VERDICT_WAIT_LIMIT_S
+            waiter = asyncio.ensure_future(verdict.settled.wait())
             try:
-                await asyncio.wait_for(verdict.settled.wait(), REFUSAL_SETTLE_MS / 1000)
-            except asyncio.TimeoutError:
-                # The window's own timer settles the session, and so does
-                # whatever ends it. The timeout only keeps a session that has
-                # neither from waiting for ever; one whose timer is still to
-                # run (the loop was held up) is waited for again. Running out
-                # of time is never acceptance.
-                if verdict is not self._verdict or self._settle_timer is None:
-                    break
+                while not verdict.settled.is_set():
+                    await asyncio.wait((waiter,), timeout=REFUSAL_SETTLE_MS / 1000)
+                    # The window's timer settles the session, and so does
+                    # whatever ends it, the reader last of all. This only
+                    # keeps a session that has none of them from waiting for
+                    # ever. One whose timer is still to run (the loop was
+                    # held up) or whose reader is still at work (a socket
+                    # answering a close with no status hands it over only
+                    # when the hub ends the connection) is waited for again.
+                    # Running out of time is never acceptance.
+                    reader = self._reader
+                    at_work = self._settle_timer is not None or (reader is not None and not reader.done())
+                    if verdict is not self._verdict or not at_work or loop.time() >= limit:
+                        break
+            finally:
+                waiter.cancel()
         if verdict.accepted:
             return
         if verdict.refusal is not None:
@@ -848,19 +877,6 @@ class AsyncHiveMindTransport:
         raise ThalovantConnectionError(
             "The hub link closed right after the handshake, before the hub had confirmed the session."
         )
-
-    def refusal(self, verdict: _Verdict | None = None) -> ThalovantHubRefusedError | None:
-        """The hub's refusal of a session, when that is how it ended.
-
-        Of the session *verdict* belongs to, else of the one last opened.
-        Once a new dial has started, what the session before it ended with
-        is no longer said of the transport.
-        """
-        if verdict is None:
-            verdict = self._verdict
-        if verdict is None or verdict.accepted or verdict.refusal is None:
-            return None
-        return copy.copy(verdict.refusal)
 
     def _check(self, generation: int) -> None:
         if generation != self._generation or not self._connecting:

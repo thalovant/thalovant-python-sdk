@@ -85,6 +85,6 @@ Models in `src/thalovant/intercom.py`; guide `docs/guides/intercom.md`. Announce
 | `doctor()` on a refused link | `connect` check fails, detail is the refusal |
 | `thalovant health` / `doctor` on a refused link | exit 1; `failed` with the refusal as `last_error` (`--json health` adds `"error": "<class>"`); `Thalovant doctor: failed` with `connect: failed` |
 | CLI | exit 1 and the error on stderr; `--json`: `{"sent": true}` or `{"sent": false, "error": "<class>", "message": "..."}` |
-| Code | `AsyncThalovantClient._publish` (`src/thalovant/client.py`), `AsyncHiveMindTransport.settle` and `.refusal` (`src/thalovant/_hive.py`), `_print_sent` (`src/thalovant/cli.py`) |
+| Code | `AsyncThalovantClient._publish` (`src/thalovant/client.py`), `AsyncHiveMindTransport.settle`, `.verdict` and `_Verdict` (`src/thalovant/_hive.py`), `_print_sent` (`src/thalovant/cli.py`) |
 | Tests | `tests/test_sent_means_the_hub_has_it.py` |
 | Porting brief | `docs/sent-means-accepted-porting.md` |

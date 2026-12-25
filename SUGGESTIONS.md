@@ -3,7 +3,7 @@
 ## `connect()` and `ask()` on a link the hub is about to refuse
 
 - **Problem:** after an XX handshake `connect()` returns before the hub has judged the client's key (`AsyncHiveMindTransport._attempt`, `src/thalovant/_hive.py`). Sends, `healthcheck()` and `doctor()` wait for the verdict; plain `connect()` does not, and `ask()` on a refused WebSocket link fails with "HiveMind transport stopped: ... closed (1008)" instead of `ThalovantClientKeyRejectedError`.
-- **Proposal:** raise `Link.refusal()` (the current session's verdict) from `ask()` when the link stopped under it. Leave plain `connect()` alone or add `connect(confirmed=True)`: waiting in every connect makes each first-contact question 750 ms slower.
+- **Proposal:** raise the session's verdict (`Link.verdict()`, `Link.settle(verdict)`) from `ask()` when the link stopped under it. Leave plain `connect()` alone or add `connect(confirmed=True)`: waiting in every connect makes each first-contact question 750 ms slower.
 - **Impact:** low effort (the signal exists). `ask()` already fails, so this only makes the message useful.
 
 ## An acceptance frame from the hub

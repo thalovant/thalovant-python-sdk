@@ -102,6 +102,15 @@ Traps found in review of the Python change:
 - A caller closing the client ends the wait quietly only when the hub has said
   nothing. A refusal already received is still raised. Wake the waiters when
   the teardown starts, not when its cleanup is done.
+- A socket library may hold a close before it hands it to your reader.
+  aiohttp answers a close frame with no status and then waits for the hub to
+  end the connection, a round trip later: the socket says closed, the reader
+  has nothing yet. Do not accept in that gap, and do not give up on the
+  verdict in it either: wait for the reader, with an upper limit so that no
+  wait is unbounded.
+- Record with the session whether its handshake was XX. The next dial resets
+  the handshake state, and a refusal read after that must still be the
+  client-key-rejected error.
 - Only the caller's own close counts as the caller closing. Python's redial
   cleanup goes through the same `close()`, also when it belongs to another
   send running at the same time; it is counted apart.
@@ -161,8 +170,8 @@ health` printed `ok` whenever the close had not arrived yet.
 
 Python waits in the send, after the write (`AsyncThalovantClient._publish` in
 `src/thalovant/client.py`, `AsyncHiveMindTransport.settle`, `.verdict` and
-`_Verdict` in `src/thalovant/_hive.py`). `connect()`, `ask()` and reconnection keep their
-timing.
+`_Verdict` in `src/thalovant/_hive.py`). `connect()`, `ask()` and reconnection
+keep their timing.
 
 Waiting in `connect()` instead is also correct, and simpler: every caller then
 gets an accepted link. It makes every connect over XX 750 ms slower, questions
@@ -198,8 +207,17 @@ The ones to carry over:
 - closing the client during the wait ends it without an error;
 - a first dial that fails, then a second link the hub refuses, still raises
   the refusal;
-- a wait that times out while the link is being torn down raises the
-  connection error;
+- a teardown during the wait ends it at once with the connection error, even
+  when the cleanup is slow;
+- the program holds the event loop (or starves the reader) past the window, or
+  just as it ends, while the hub's close is on the socket: the refusal, not a
+  return;
+- the refusal is read and the caller closes the client after the write and
+  before the send looks: still the refusal;
+- two refused sessions in a row: a waiter on the first still gets the first
+  one's refusal;
+- another send's cleanup before a redial does not end the wait as a caller's
+  close would;
 - the health check and the diagnostics on a refused link (hub closes 200 ms
   after reading the HELLO, and as the handshake ends): not ok, the refusal as
   the reason; on an accepted link their output is unchanged;
