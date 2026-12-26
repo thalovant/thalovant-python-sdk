@@ -38,7 +38,7 @@ def own_addresses() -> Addresses:
 
 
 class Moves:
-    """Watches for a sleep and for another network, for one :meth:`AsyncHubSession.run`."""
+    """Looks for a sleep and for another network, for one :meth:`AsyncHubSession.run`."""
 
     def __init__(
         self,
@@ -50,37 +50,21 @@ class Moves:
         self._clock = clock
         self._look_seconds = look_seconds
         self._here = look()
-        #: When the look under way began.
-        self._since: float | None = None
+        self._looked_at = clock()
 
-    def settle(self) -> None:
-        """From here on, a move is one away from the network of this moment."""
-        self._here = self._look()
-        self._since = None
+    def moved(self) -> bool:
+        """Look now: whether the computer has moved since the last look. A move is told once.
 
-    async def moved(self) -> None:
-        """Return once the computer has moved.
-
-        Another network is told by the next call when this one is cancelled; a
-        sleep by :meth:`slept_meanwhile`, to ask right then.
+        The time between two looks is read from the clock on the wall: the
+        other one may stop during a sleep.
         """
+        here, now = self._look(), self._clock()
+        moved = here != self._here or now - self._looked_at > SLEPT_SECONDS
+        self._here, self._looked_at = here, now
+        return moved
+
+    async def watch(self, look: Callable[[], None]) -> None:
+        """Call *look* at every interval, until cancelled."""
         while True:
-            now = self._look()
-            if now != self._here:
-                self._here = now
-                return
-            self._since = self._clock()
             await asyncio.sleep(self._look_seconds)
-            if self.slept_meanwhile():
-                self.settle()
-                return
-
-    def slept_meanwhile(self) -> bool:
-        """Whether the computer slept during the look a cancelled :meth:`moved` left behind.
-
-        After a sleep every timer is due at once, so another one can end the
-        wait first. Told by the clock on the wall: the other one may stop
-        during a sleep.
-        """
-        since, self._since = self._since, None
-        return since is not None and self._clock() - since > SLEPT_SECONDS
+            look()

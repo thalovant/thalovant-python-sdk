@@ -108,7 +108,7 @@ Telegram lets only one reader fetch updates. Pause the bridge, wait a minute, th
 
 ## What happens when the computer sleeps or changes network?
 
-`AsyncHubSession.run()` replaces the link: within about 2 seconds of a new network, and in less than a second after a sleep of more than 20 seconds. It waits for a question under way to end first. `HubSession` has no loop of its own and still finds out when its ping goes unanswered, about 30 seconds later. Implemented in `src/thalovant/_moves.py` and `AsyncHubSession._run_watching`; tested in `tests/test_moves.py`.
+`AsyncHubSession.run()` replaces the link. It looks every 2 seconds for a new network or a sleep of more than 20 seconds, waits for the calls under way to end, then connects again; that last part takes as long as the hub and the network need. Measured with a hub on the same computer: a new link 0.76 seconds after a 25-second freeze. `HubSession` has no loop of its own and still finds out when its ping goes unanswered, about 30 seconds later. Implemented in `src/thalovant/_moves.py` and `AsyncHubSession._run_watching`; tested in `tests/test_moves.py`.
 
 ## Does `ask()` retry when the connection to the hub drops?
 

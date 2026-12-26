@@ -203,6 +203,10 @@ _LATE = "The hub link was not back in time; the question was not sent."
 _TIME_UP = "The question's timeout ran out before it could be sent; it was not sent."
 #: A dial shorter than this is not taken out of the question's timeout.
 _NOTICEABLE_SECONDS = 0.05
+#: How long the closing of a link the computer moved away from holds up the next dial.
+_LEAVE_SECONDS = 0.25
+#: How long close() waits for such a closing that is still going on.
+_LEFT_CLOSE_SECONDS = 5.0
 
 
 def _ask_again(error: BaseException, wait: QuestionWait | None, deadline: float) -> QuestionWait | None:
@@ -753,6 +757,16 @@ class AsyncHubSession:
         # The calls under way, and what tells run() that the last one ended.
         self._calls = 0
         self._quiet: asyncio.Event | None = None
+        # What run() looks with, the moves seen so far, and how many of them
+        # the last dial came after: a link dialled before the last move is
+        # one the computer left behind.
+        self._moves: Moves | None = None
+        self._moves_seen = 0
+        self._dialed_after = 0
+        # The client a dial is settling: not held yet, but on() binds to it.
+        self._settling: Any = None
+        # The closing of links left behind, which close() sees to the end.
+        self._leaving: set[asyncio.Future[None]] = set()
 
     @classmethod
     def for_identity(
@@ -824,8 +838,9 @@ class AsyncHubSession:
             raise ThalovantConnectionError("Hub session is closed")
         entry = (event_name, handler)
         self._subscriptions.append(entry)
-        if self._client is not None:
-            self._bind(self._client, event_name, handler)
+        client = self._client if self._client is not None else self._settling
+        if client is not None:
+            self._bind(client, event_name, handler)
 
         def unsubscribe() -> None:
             with contextlib.suppress(ValueError):
@@ -938,18 +953,23 @@ class AsyncHubSession:
                     return
                 await self._drop()
             log.debug("hub link: connecting")
+            self._look()
+            self._dialed_after = self._moves_seen
             client = await self._connect_fn()
             try:
                 if self._closed:
                     raise ThalovantConnectionError("Hub session is closed")
                 for event_name, handler in self._subscriptions:
                     self._bind(client, event_name, handler)
+                self._settling = client
                 await self._settle(client)
                 if self._closed:
                     raise ThalovantConnectionError("Hub session is closed")
             except BaseException:
+                self._settling = None
                 await self._retire(client)
                 raise
+            self._settling = None
             self._client = client
             self._link_proven = True
             self._linked_at = time.monotonic()
@@ -975,25 +995,49 @@ class AsyncHubSession:
         """Stay connected until :meth:`close`, by policy; see the class docstring."""
         await self._run_watching(Moves())
 
+    def _look(self) -> bool:
+        """Look whether the computer has moved, while :meth:`run` is at work."""
+        if self._moves is None or not self._moves.moved():
+            return False
+        self._moves_seen += 1
+        self._supervisor.moved()
+        return True
+
+    def _look_and_wake(self) -> None:
+        if self._look():
+            self._waker().set()
+
+    @property
+    def _left_behind(self) -> bool:
+        """Whether the computer has moved since the last dial began."""
+        return self._dialed_after != self._moves_seen
+
     async def _run_watching(self, moves: Moves) -> None:
+        self._moves = moves
+        # Beside everything else, so that a sleep during a dial is seen too.
+        watching = asyncio.ensure_future(moves.watch(self._look_and_wake))
+        try:
+            await self._keep_up()
+        finally:
+            watching.cancel()
+            self._moves = None
+
+    async def _keep_up(self) -> None:
         wake = self._waker()
         quiet = self._quiet = asyncio.Event()
-        # The link the computer moved away from, until no call uses it.
-        left_behind: Any = None
         while not self._closed:
             client = self._client
             if client is not None and _alive_now(client):
                 quiet.clear()
-                if client is left_behind and not self._calls:
-                    log.debug("hub link: replaced, the computer slept or changed network")
-                    await self._drop_if_held(client)
+                if self._left_behind and not self._calls:
+                    await self._leave_behind(client)
                     continue
                 events = [wake, quiet]
                 stopped = _stopped_event(client)
                 if stopped is not None:
                     events.append(stopped)
-                if await _first_of(events, moves, self.policy.probe_seconds):
-                    left_behind = client
+                await _first_of(events, self.policy.probe_seconds)
+                self._look()  # after a sleep this wait can end before the next look
                 wake.clear()
                 if self._closed:
                     break
@@ -1002,7 +1046,6 @@ class AsyncHubSession:
                     async with self._guard():
                         await self._drop()
                 continue
-            moves.settle()
             try:
                 await self.connect()
             except ThalovantHubKeyChangedError as changed:
@@ -1025,10 +1068,29 @@ class AsyncHubSession:
                 continue
             if self._closed or (self._client is not None and _alive_now(self._client)):
                 continue
-            log.debug("hub link: next attempt in %.0fs", decision.wait_seconds)
-            if await _first_of([wake], moves, decision.wait_seconds):
+            if self._left_behind:  # it moved during the attempt, which says nothing of here
                 self._supervisor.moved()
+                continue
+            log.debug("hub link: next attempt in %.0fs", decision.wait_seconds)
             wake.clear()
+            await _first_of([wake], decision.wait_seconds)
+
+    async def _leave_behind(self, client: Any) -> None:
+        """Let go of a link the computer moved away from.
+
+        Its closing handshake may never be answered, so it does not hold up
+        the next dial for longer than :data:`_LEAVE_SECONDS`.
+        """
+        async with self._guard():
+            if self._client is not client or self._calls:
+                return
+            log.debug("hub link: replaced, the computer slept or changed network")
+            self._client = None
+            self._set_state(False)
+            closing = asyncio.ensure_future(self._retire(client, tries=2))
+            self._leaving.add(closing)
+            closing.add_done_callback(self._leaving.discard)
+            await asyncio.wait({closing}, timeout=_LEAVE_SECONDS)
 
     async def _drop(self) -> None:
         client, self._client = self._client, None
@@ -1036,14 +1098,16 @@ class AsyncHubSession:
         if client is not None:
             await self._retire(client)
 
-    async def _retire(self, client: Any) -> None:
+    async def _retire(self, client: Any, tries: int = 1) -> None:
         self._bound = [bound for bound in self._bound if bound[3] is not client]
         # Run to the end even when this is cancelled again meanwhile: a client
         # nobody holds is not closed by anyone else.
-        closing = asyncio.ensure_future(client.close())
-        closing.add_done_callback(_consume)
-        with contextlib.suppress(Exception):
-            await asyncio.shield(closing)
+        for _ in range(tries):
+            closing = asyncio.ensure_future(client.close())
+            closing.add_done_callback(_consume)
+            with contextlib.suppress(Exception):
+                await asyncio.shield(closing)
+                return
 
     async def close(self) -> None:
         """Close the link and stop :meth:`run`. A closed session cannot be reopened."""
@@ -1056,6 +1120,10 @@ class AsyncHubSession:
         if dial is not None and not dial.done():
             dial.cancel()
         await self._drop()
+        if self._leaving:
+            _done, late = await asyncio.wait(set(self._leaving), timeout=_LEFT_CLOSE_SECONDS)
+            for closing in late:
+                closing.cancel()
 
     # -- calls ---------------------------------------------------------------
 
@@ -1104,7 +1172,9 @@ class AsyncHubSession:
             # the hub answering, which proves a live, authenticated session.
             raise
         except Exception:
-            await self._drop_if_held(client)
+            # Not from under another call: if the link is gone, that one finds out.
+            if self._calls <= 1 or not _alive_now(client):
+                await self._drop_if_held(client)
             raise
 
     async def _drop_if_held(self, client: Any) -> None:
@@ -1221,14 +1291,11 @@ class AsyncHubSession:
             return {**kwargs, "timeout": handed_over(left, wait, explicit="timeout" in kwargs)}
 
 
-async def _first_of(events: list[asyncio.Event], moves: Moves, timeout: float) -> bool:
-    """Wait for any of *events*, for a move or for *timeout*; whether the computer moved."""
-    moved = asyncio.ensure_future(moves.moved())
-    waiters: list[asyncio.Future[Any]] = [moved, *(asyncio.ensure_future(event.wait()) for event in events)]
+async def _first_of(events: list[asyncio.Event], timeout: float) -> None:
+    """Wait for any of *events*, or for *timeout*."""
+    waiters = [asyncio.ensure_future(event.wait()) for event in events]
     try:
         await asyncio.wait(waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
-        # Read before anything else runs: a look that ends now would hide the sleep.
-        return moved.done() or moves.slept_meanwhile()
     finally:
         for waiter in waiters:
             waiter.cancel()
