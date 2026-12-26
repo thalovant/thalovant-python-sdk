@@ -9,7 +9,7 @@ Limits first:
 
 ## Why
 
-A link does not survive a sleep or a change of network, but nothing says so. The session waited for its ping to go unanswered, about 30 seconds, and nothing the hub said arrived meanwhile.
+A link does not survive a sleep or a change of network, but nothing says so. Python and Rust waited for their ping to go unanswered, about 30 seconds. Node, Go and .NET send no ping that needs an answer: they held the dead link until a question failed on it, or until the system gave it up, minutes later. Nothing the hub said arrived meanwhile.
 
 ## What to match
 
