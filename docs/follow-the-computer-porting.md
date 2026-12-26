@@ -3,8 +3,8 @@
 Limits first:
 
 - It works while the session's keep-up loop runs (`AsyncHubSession.run()` in Python, `run` elsewhere). A session nobody runs is not watched, nor is Python's `HubSession`, which has no loop of its own.
-- A sleep shorter than 20 seconds on the same network is not noticed. The link's own ping still finds a dead link.
-- Another address counts as another network. A computer that renews its temporary IPv6 address, or that starts a VPN, gets a new link once. So does one whose clock is put forward by more than 20 seconds.
+- A sleep shorter than 20 seconds on the same network is not noticed. In Python and Rust the link's own ping still finds a dead link.
+- Another address counts as another network. A computer that renews its temporary IPv6 address, or a VPN that changes one of the two addresses, gets a new link once. So does one whose clock is put forward by more than 20 seconds. A VPN that leaves both addresses alone is not noticed.
 - A question already sent when the computer moves is left to its own timeout. It is never sent again.
 
 ## Why
@@ -18,7 +18,7 @@ A link does not survive a sleep or a change of network, but nothing says so. Pyt
 3. **After a sleep every timer is due at once.** The probe, the end of a wait or a dropped link can end the wait before the look does. So each time the wait ends, for whatever reason, ask whether the look under way began more than 20 seconds ago.
 4. **With a link held:** drop it and dial at once. Once per move. Not while a question is under way: wait until the last one is over, then replace the link, unless it was replaced meanwhile.
 5. **With no link:** end the wait of the retry ladder, dial at once and start the ladder at its first step again. The refusal clock goes on: a refusal is the hub's own word, wherever the computer is.
-6. **Take the present network as the starting point just before each dial**, so that a change while dialling is seen afterwards.
+6. **Take the present network as the starting point just before each dial**, so that a change while dialling is seen afterwards. An SDK with no ping must not lose a sleep during the dial either: it keeps looking every 2 seconds while it dials. It does not time the dial as a whole, or a dial of over 20 seconds would pass for a sleep. In Python and Rust the ping finds that one.
 7. **The old link does not hold up the new one.** On a dead network its closing handshake is never answered: bound it, or finish it in the background.
 8. **`close()` still ends the loop at once**, and no timer or task outlives it.
 9. **A reply does not wait for a question.** What the hub asks during a question can be part of its answer. If the session lets one call through at a time, `reply` goes out on the present link beside it. A reply that fails does not drop a link a question is using.

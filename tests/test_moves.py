@@ -190,7 +190,7 @@ def test_another_address_is_a_move_and_is_told_once():
 
 
 def test_looking_up_the_way_out_never_fails(monkeypatch):
-    assert own_addresses() == own_addresses()
+    own_addresses()  # whatever they are here; two lookups can differ
 
     def none_left(*_args, **_kwargs):
         raise OSError("no socket")

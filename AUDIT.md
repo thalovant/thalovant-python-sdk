@@ -10,7 +10,7 @@ Test run behind this file: `python -m pytest -q` on Python 3.12, 1828 passed, 1 
 
 - `HubSession`, the blocking one, does not notice: it has no loop, only the `probe()` its host calls.
 - A temporary IPv6 address that is renewed, or a VPN that starts, replaces a link that may still have worked. It costs one reconnection, never a question.
-- A sleep of less than 20 seconds on the same network is left to the ping.
+- A sleep of less than 20 seconds on the same network is left to the ping. So is a sleep while a connection is being made, and a VPN that changes neither address looked at.
 
 ## 2026-12-26: releases still upload with a stored token
 
