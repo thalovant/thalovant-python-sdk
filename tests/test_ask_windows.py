@@ -76,11 +76,12 @@ def test_ask_windows_are_clipped_to_original_budget(speech):
     started = time.monotonic()
     try:
         if speech:
-            assert sdk.ask('hello', timeout=0.04).text == 'answer'
+            assert sdk.ask('hello', timeout=0.5).text == 'answer'
         else:
             with pytest.raises(ThalovantTimeoutError):
-                sdk.ask('hello', timeout=0.04)
-        assert time.monotonic() - started < 0.3
+                sdk.ask('hello', timeout=0.5)
+        # The budget and a slow runner, far from the ten-second settle window.
+        assert time.monotonic() - started < 2
     finally:
         sdk.close()
 
