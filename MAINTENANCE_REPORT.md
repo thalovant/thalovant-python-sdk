@@ -1,5 +1,13 @@
 # Maintenance Report
 
+## 2026-12-26: a timing test no longer fails on a slow runner
+
+Changed: `tests/test_ask_windows.py`, `docs/follow-the-computer-porting.md` (how Rust treats a reply that is going out). No SDK source: no version, no release. Why: `test_ask_windows_are_clipped_to_original_budget` gave a question 40 ms; a CI runner took longer and Python 3.11 failed on #139. It now gives 500 ms and still ends far before the ten-second settle window it guards against.
+
+Verification: the file run three times, 31 passed each time.
+
+Transparency Report: AI model Claude Opus 5.6 (Claude Code). Actions: the test, the note in the porting guide and this entry. Oversight: task set by the owner; CI; no line-by-line human review.
+
 ## 2026-12-26: a session follows a sleep and a new network
 
 Changed: `src/thalovant/_moves.py` (new: `Moves`, `own_addresses`), `src/thalovant/session.py` (`AsyncHubSession.run`, `_run_watching`, `_keep_up`, `_leave_behind`, `_close_left`, `_under_way`, `on`, `LinkSupervisor.moved`), `tests/test_moves.py` (new), `docs/follow-the-computer-porting.md` (new), `contracts/sdk-parity.json`. Ported from the Rust SDK 0.19.22. Here several questions can run at once, so the link is replaced when the last call has ended.
