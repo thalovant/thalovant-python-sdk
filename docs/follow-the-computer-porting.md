@@ -19,8 +19,9 @@ A link does not survive a sleep or a change of network, but nothing says so. The
 4. **With a link held:** drop it and dial at once. Once per move. Not while a question is under way: wait until the last one is over, then replace the link, unless it was replaced meanwhile.
 5. **With no link:** end the wait of the retry ladder, dial at once and start the ladder at its first step again. The refusal clock goes on: a refusal is the hub's own word, wherever the computer is.
 6. **Take the present network as the starting point just before each dial**, so that a change while dialling is seen afterwards.
-7. **`close()` still ends the loop at once**, and no timer or task outlives it.
-8. **A reply does not wait for a question.** What the hub asks during a question can be part of its answer. If the session lets one call through at a time, `reply` goes out on the present link beside it. A reply that fails does not drop a link a question is using.
+7. **The old link does not hold up the new one.** On a dead network its closing handshake is never answered: bound it, or finish it in the background.
+8. **`close()` still ends the loop at once**, and no timer or task outlives it.
+9. **A reply does not wait for a question.** What the hub asks during a question can be part of its answer. If the session lets one call through at a time, `reply` goes out on the present link beside it. A reply that fails does not drop a link a question is using.
 
 The look and the clock are given to the watcher from outside, so that tests can move the computer. That entry point is not public.
 
@@ -29,6 +30,7 @@ The look and the clock are given to the watcher from outside, so that tests can 
 - another address replaces the link once, well before the next probe, and the old client is closed;
 - a sleep is seen when the probe ends the wait first;
 - a link is not taken from under a question, and is replaced after it;
+- a link that has gone silent does not delay the new one;
 - a reply goes out while a question waits;
 - with no link, a move dials at once, and the ladder starts again at its first step while the refusal clock goes on;
 - looking up the addresses never fails.

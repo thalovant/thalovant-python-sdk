@@ -6,7 +6,7 @@ Changed: `src/thalovant/_moves.py` (new: `Moves`, `own_addresses`), `src/thalova
 
 The parity reference moves from `6b71813d4c50` to `526244e701c4`. No version change: the release workflow sets it on merge.
 
-Verification: `tests/test_moves.py` (7 tests), the full suite, `ruff`, `mypy` and `scripts/check-sdk-parity.py`. A process with a session on the in-process hub was frozen for 25 s, three times: a new link 0.76 s after it woke up, of which 0.75 s is the settle window. A real sleep of a computer and a real hub were not tried.
+Verification: `tests/test_moves.py` (7 tests), the full suite, `ruff`, `mypy` and `scripts/check-sdk-parity.py`. A process with a session on the in-process hub was frozen for 25 s, three times: a new link 0.76 s after it woke up, of which 0.75 s is the settle window. With the old connection gone silent behind a proxy, the new link was up 1.75 s after the move. A real sleep of a computer and a real hub were not tried.
 
 Transparency Report: AI model Claude Opus 5.6 (Claude Code). Actions: wrote the change, the tests and these notes. Oversight: task set by the owner; CI; no line-by-line human review.
 
