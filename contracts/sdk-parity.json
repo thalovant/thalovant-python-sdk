@@ -895,8 +895,9 @@
       ]
     },
     "session": {
-      "description": "Managed hub session, reconnect policy, liveness probes, subscriptions and optional origin preference. A question (ask) asked while a link that was up is down, or whose link goes before the first byte of it is written, waits up to 6 s for the link (never past the caller's timeout) and is then sent; once any of it may have been written it is never sent again, a hub never reached is not waited for, and after one wait has run out the next question fails at once until a link is up again.",
+      "description": "Managed hub session, reconnect policy, liveness probes, subscriptions and optional origin preference. A question (ask) asked while a link that was up is down, or whose link goes before the first byte of it is written, waits up to 6 s for the link (never past the caller's timeout) and is then sent; once any of it may have been written it is never sent again, a hub never reached is not waited for, and after one wait has run out the next question fails at once until a link is up again. While its keep-up loop runs, a session replaces its link at once when the computer has slept (a 2 s look that took over 20 s by the wall clock) or changed network (another own address), not under a question, and with no link dials at once on a fresh ladder, the refusal clock going on; a reply does not wait for the question under way (docs/follow-the-computer-porting.md).",
       "files": [
+        "src/thalovant/_moves.py",
         "src/thalovant/_question.py",
         "src/thalovant/session.py"
       ],
@@ -980,6 +981,7 @@
       "src/thalovant/_link.py": "7cbeaecf49db8a31335d481abbddbba704bab34459fb9c2826ebd0458b169f46",
       "src/thalovant/_loop.py": "88ad7c593f4bb548a74fcf09dcc2fc6ded4afdcfd0f61de5166a61bd885cfbbc",
       "src/thalovant/_loopback.py": "2399815a0844f6ef24a1ba3b978a65e581945ac61b64f561be59cd0e7bd185e3",
+      "src/thalovant/_moves.py": "4f1da9d76285a3ebbcf36c8d706a446720a6056bcf8d2e2702049fdeda39038b",
       "src/thalovant/_noise.py": "5a13e3309f84d6761218d46f0ddddaeff9436bd7030c98f36e74eb31e6efbbf6",
       "src/thalovant/_noise_runtime.py": "5586628a803fc58f3fe9ca2f2674a7c00633cc208c47846ed77f66d3fb378473",
       "src/thalovant/_question.py": "02af632398b0df7136b4bc9749baf1e425537eeb01f4833ad1a9342956dbfb79",
@@ -1005,7 +1007,7 @@
       "src/thalovant/native_auth.py": "b43af96f0f72b281efffac6cd848b42f6128d72f99f2b29468be0cda02d4b69b",
       "src/thalovant/protocols.py": "73c3501b242e4d18d2f49e6bbaad2734ffe3930c87424897c2ec71bcba6c11ea",
       "src/thalovant/rich.py": "7b4046ead3abca687e7cd353e653ced2e60b66f6d0b8b776367e8172fe218beb",
-      "src/thalovant/session.py": "11ce72427bca82c3764bb5b98cfedc9ac96a8e0d2480660abc0a0eec12fd10df",
+      "src/thalovant/session.py": "29372653b89d9e0a6ce63d9d364293738740aff72b2a9e516e6b2f926c482e63",
       "src/thalovant/subscriptions.py": "69f4f2c03a0824912c35a29b9f3ac4e72ba4ad98d88da0ef337467b10cb826a3",
       "src/thalovant/transport.py": "5e7c9ca7cd29713536a274383c1b5c2876a3a617fcc1cc1236b492204446542c"
     }
@@ -1066,7 +1068,8 @@
     "74308d18b1bf2cec7f93133325c62b5076f53ddbc8c16c00f1d332d7ec34879d",
     "3518b4993cd90d5e37c54bced7ac4e817c0da2f816111dbabd1633d050d24a4f",
     "3d1da709c8ed4b3bf79e808df8031e3def8ce26675e05f30e0f8c63571fbdd24",
-    "afabee10879a75fdb9076de0201c261d65301f41fc5b6206e5b09b5df0efe72b"
+    "afabee10879a75fdb9076de0201c261d65301f41fc5b6206e5b09b5df0efe72b",
+    "6b71813d4c50838a85d5b83c4920dad19d0f2e4155e74d413f229db9b833ad4e"
   ],
   "schema_version": 1
 }

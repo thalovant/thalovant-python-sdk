@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`AsyncHubSession.run()` connects again as soon as the computer wakes up or changes network.** The link is gone then, but nothing says so: it took about 30 seconds for the ping to go unanswered. It now takes about 2 seconds after a new network, and less than one after a sleep. A question under way is not cut; the link is replaced after it. With no link, a wait between attempts ends at once.
+  - Read first: `run()` looks every 2 seconds at the addresses the computer goes out from. Nothing is sent. Another address, a renewed temporary IPv6 one or a VPN included, replaces the link once.
+  - `HubSession` is not changed: it has no loop of its own.
+  - New: `LinkSupervisor.moved()`, for a program that keeps its own link with it. Tests: `tests/test_moves.py`. Porting brief: `docs/follow-the-computer-porting.md`.
 - **A question has one deadline.** With an explicit `timeout`, `ask()` on `ThalovantClient`, `AsyncThalovantClient`, `HubSession` and `AsyncHubSession` counts everything against it: the wait behind another call on a `HubSession`, the wait behind another message on the connection, connecting, sending and collecting the reply. Before, a `HubSession` question that waited 5 s for another call still got its whole `timeout` afterwards, and one that stood behind a long message could be written after its `timeout`. The default (no `timeout`) keeps its 45 extra seconds when a managed hub confirms the question is queued.
 - **A question has one recovery window.** The six seconds a question may wait for a dropped link were counted again when a session handed the question to its client, so it could go out ten seconds after it was asked. Closing the old link is inside the window as well.
 - **A question that runs out of time while it stands in line no longer closes the connection.** The link was only busy, and other calls were using it. The question is withdrawn and never written.

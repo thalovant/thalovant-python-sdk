@@ -8,6 +8,7 @@
 | Role | Reference implementation for the SDK parity contract (`contracts/sdk-parity.json`) |
 | Entry points | console script `thalovant` (`thalovant.cli:main`); import `thalovant` |
 | Data plane | `ThalovantClient`, `AsyncThalovantClient`, `ThalovantAgent`, `AsyncHubSession` |
+| Sleep, new network | `AsyncHubSession.run()` replaces its link: about 2 s after a new network, under 1 s after a sleep of more than 20 s |
 | Control plane | `ThalovantControlPlane`, `AsyncThalovantControlPlane` (`src/thalovant/control.py`) |
 | Errors | `ThalovantAPIError` (`status_code`, `code`, `detail` (else `message`), `problem`, `fields`, `retry_after_seconds`), `ThalovantPlanError`, `ThalovantAuthError` (`src/thalovant/errors.py`) |
 | Intercom errors | no `input` or `ctx` member at any depth of `problem` (`_drop_echoes`, `src/thalovant/control.py`) |

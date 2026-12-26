@@ -1,5 +1,15 @@
 # Maintenance Report
 
+## 2026-12-26: a session follows a sleep and a new network
+
+Changed: `src/thalovant/_moves.py` (new: `Moves`, `own_addresses`), `src/thalovant/session.py` (`AsyncHubSession.run`, `_run_watching`, `_under_way`, `_first_of`, `LinkSupervisor.moved`), `tests/test_moves.py` (new), `docs/follow-the-computer-porting.md` (new), `contracts/sdk-parity.json`. Ported from the Rust SDK 0.19.22. Here several questions can run at once, so the link is replaced when the last call has ended.
+
+The parity reference moves from `6b71813d4c50` to `526244e701c4`. No version change: the release workflow sets it on merge.
+
+Verification: `tests/test_moves.py` (7 tests), the full suite, `ruff`, `mypy` and `scripts/check-sdk-parity.py`. A process with a session on the in-process hub was frozen for 25 s, three times: a new link 0.76 s after it woke up, of which 0.75 s is the settle window. A real sleep of a computer and a real hub were not tried.
+
+Transparency Report: AI model Claude Opus 5.6 (Claude Code). Actions: wrote the change, the tests and these notes. Oversight: task set by the owner; CI; no line-by-line human review.
+
 ## 2026-12-26: the release tries PyPI trusted publishing before the stored token
 
 Changed: `.github/workflows/publish.yml` (job `publish`: step `Publish to PyPI with trusted publishing` now runs first and may fail while `PYPI_API_TOKEN` exists; step `Publish to PyPI with the stored token` runs only when that step failed; step `Say how the upload was made`), `QUICK_FACTS.md` (the release line said trusted publishing; the uploads were made with the token), `AUDIT.md`.
