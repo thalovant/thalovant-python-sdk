@@ -2,13 +2,13 @@
 
 ## 2026-12-26: the release tries PyPI trusted publishing before the stored token
 
-Changed: `.github/workflows/publish.yml` (job `publish`: step `Publish to PyPI with trusted publishing` now runs first and may fail while `PYPI_API_TOKEN` exists; step `Publish to PyPI with the stored token` runs only after a refusal; step `Say which credential published`), `QUICK_FACTS.md` (the release line said trusted publishing; the uploads were made with the token), `AUDIT.md`.
+Changed: `.github/workflows/publish.yml` (job `publish`: step `Publish to PyPI with trusted publishing` now runs first and may fail while `PYPI_API_TOKEN` exists; step `Publish to PyPI with the stored token` runs only when that step failed; step `Say how the upload was made`), `QUICK_FACTS.md` (the release line said trusted publishing; the uploads were made with the token), `AUDIT.md`.
 
 Why: PyPI's provenance pages for `thalovant` 0.14.8, 0.14.9 and 0.14.10 answer 404, so those releases were uploaded with the stored token. The workflow used the token whenever it existed, so registering a trusted publisher on PyPI changed nothing until the token was deleted, and deleting it first risked a failed release. Now the first release after the registration uses it by itself and prints that the token can go.
 
 No file under `src/` changed: no version, no release, no parity round.
 
-Verification: `actionlint .github/workflows/publish.yml` clean. The path itself runs only in a release; the next one shows which credential published in its summary (a notice for trusted publishing, a warning for the token).
+Verification: `actionlint .github/workflows/publish.yml` clean. The path itself runs only in a release; the next one says in its summary whether trusted publishing worked (a notice) or failed and the token upload completed (a warning).
 
 Transparency Report: AI model Claude Fable 5.2 (Claude Code). Actions: read PyPI's provenance records, changed the workflow and these notes. Oversight: task set by the owner ("fix all the remainings"); CI on the pull request; no human review of the diff before merge.
 

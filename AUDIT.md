@@ -8,7 +8,7 @@ Test run behind this file: `python -m pytest -q` on Python 3.12, 1828 passed, 1 
 
 `thalovant` 0.14.8 to 0.14.10 have no provenance record on PyPI (`https://pypi.org/integrity/thalovant/<version>/<file>/provenance` answers 404): they were uploaded with `PYPI_API_TOKEN`, kept in the environment `pypi`, and not with trusted publishing. The token is long-lived; the environment limits it to `main` and `v*` tags.
 
-- **Changed here:** `.github/workflows/publish.yml` tries trusted publishing first and falls back to the token only when PyPI refuses (steps `Publish to PyPI with trusted publishing`, `Publish to PyPI with the stored token`, `Say which credential published`).
+- **Changed here:** `.github/workflows/publish.yml` tries trusted publishing first and falls back to the token only when that step fails (steps `Publish to PyPI with trusted publishing`, `Publish to PyPI with the stored token`, `Say how the upload was made`).
 - **Still open, needs the PyPI account:** register `thalovant/thalovant-python-sdk`, workflow `publish.yml`, environment `pypi` as a trusted publisher of the project, then delete `PYPI_API_TOKEN` after one release shows the notice.
 
 ## 2026-12-25: review comments left open on merged pull requests

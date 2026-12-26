@@ -171,9 +171,9 @@ jobs:
       # Trusted publishing first: PyPI accepts this repository, workflow and
       # environment without any stored credential once they are registered as
       # a trusted publisher for the package. While the stored token still
-      # exists, a refusal is not the end of the release: the next step uploads
-      # with the token and says so. Once the token is deleted, a refusal fails
-      # the release.
+      # exists, a failure here is not the end of the release: the next step uploads
+      # with the token. Once the token is deleted, a failure here
+      # fails the release.
       - name: Publish to PyPI with trusted publishing
         id: trusted
         if: steps.registry.outputs.exists == 'false'
@@ -186,10 +186,10 @@ jobs:
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           password: ${{ secrets.PYPI_API_TOKEN }}
-          # The refused attempt may have left files behind; never fail on one.
+          # The failed attempt may have uploaded files; never fail on one.
           skip-existing: true
 
-      - name: Say which credential published
+      - name: Say how the upload was made
         if: steps.registry.outputs.exists == 'false'
         env:
           TRUSTED: ${{ steps.trusted.outcome }}
@@ -197,7 +197,7 @@ jobs:
           if [ "$TRUSTED" = "success" ]; then
             echo "::notice::Published with trusted publishing. The stored PYPI_API_TOKEN is no longer needed and can be deleted."
           else
-            echo "::warning::PyPI refused trusted publishing, so the stored PYPI_API_TOKEN was used. Register this repository, the workflow publish.yml and the environment pypi as a trusted publisher for the package on PyPI."
+            echo "::warning::The trusted publishing step failed and the upload with the stored PYPI_API_TOKEN completed (files already on PyPI were skipped). The log of the trusted publishing step gives the reason. If PyPI answered that no trusted publisher matches, register this repository, the workflow publish.yml and the environment pypi for the package on PyPI."
           fi
 
       - name: Verify PyPI version
