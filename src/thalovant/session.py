@@ -32,6 +32,7 @@ from typing import Any, Awaitable, Callable, Iterator
 from urllib.parse import urlsplit
 
 from ._loop import spawn
+from ._moves import Moves
 from ._question import QuestionWait, handed_over, never_sent, ran_out, window_of, worth_waiting_for
 from .errors import (
     ThalovantClientKeyRejectedError,
@@ -156,6 +157,13 @@ class LinkSupervisor:
         wait, self._wait = self._wait, self.policy.next_wait(self._wait)
         return LinkDecision("retry", wait)
 
+    def moved(self) -> None:
+        """The computer slept or changed network: the ladder counted failures of another one.
+
+        The refusal clock goes on, for a refusal is the hub's own word.
+        """
+        self._wait = float(self.policy.retry_seconds)
+
 
 def alive(client: Any) -> bool:
     """Whether *client* still has a live transport, without dialling.
@@ -195,6 +203,10 @@ _LATE = "The hub link was not back in time; the question was not sent."
 _TIME_UP = "The question's timeout ran out before it could be sent; it was not sent."
 #: A dial shorter than this is not taken out of the question's timeout.
 _NOTICEABLE_SECONDS = 0.05
+#: How long the closing of a link the computer moved away from holds up the next dial.
+_LEAVE_SECONDS = 0.25
+#: How long close() waits for such a closing that is still going on.
+_LEFT_CLOSE_SECONDS = 5.0
 
 
 def _ask_again(error: BaseException, wait: QuestionWait | None, deadline: float) -> QuestionWait | None:
@@ -684,8 +696,11 @@ class AsyncHubSession:
     :meth:`connect` makes one attempt. :meth:`run` stays connected until
     :meth:`close`: after a failed attempt it waits ``retry_seconds``, doubling
     up to ``retry_ceiling_seconds``, and a held link is looked at every
-    ``probe_seconds``. A link that :meth:`connect` already opened is the one
-    :meth:`run` keeps; it does not dial again. A hub that refuses the
+    ``probe_seconds``. When the computer has slept or changed network,
+    :meth:`run` replaces a held link without waiting for its ping to go
+    unanswered, once no call is under way on it; with no link, it dials at
+    once and starts the ladder afresh. A link that :meth:`connect` already
+    opened is the one :meth:`run` keeps; it does not dial again. A hub that refuses the
     credentials is retried like any other failure until the refusals have
     lasted ``refusal_grace_seconds`` -- a new connection is refused until its
     hub admits it -- and then :meth:`run` raises
@@ -739,6 +754,19 @@ class AsyncHubSession:
         # An attempt a question waited a whole window for in vain.
         self._spent_dial: asyncio.Future[None] | None = None
         self._shut_event: asyncio.Event | None = None
+        # The calls under way, and what tells run() that the last one ended.
+        self._calls = 0
+        self._quiet: asyncio.Event | None = None
+        # What run() looks with, the moves seen so far, and how many of them
+        # the last dial came after: a link dialled before the last move is
+        # one the computer left behind.
+        self._moves: Moves | None = None
+        self._moves_seen = 0
+        self._dialed_after = 0
+        # The client a dial is settling: not held yet, but on() binds to it.
+        self._settling: Any = None
+        # The closing of links left behind, which close() sees to the end.
+        self._leaving: set[asyncio.Future[None]] = set()
 
     @classmethod
     def for_identity(
@@ -810,8 +838,9 @@ class AsyncHubSession:
             raise ThalovantConnectionError("Hub session is closed")
         entry = (event_name, handler)
         self._subscriptions.append(entry)
-        if self._client is not None:
-            self._bind(self._client, event_name, handler)
+        client = self._client if self._client is not None else self._settling
+        if client is not None:
+            self._bind(client, event_name, handler)
 
         def unsubscribe() -> None:
             with contextlib.suppress(ValueError):
@@ -924,18 +953,23 @@ class AsyncHubSession:
                     return
                 await self._drop()
             log.debug("hub link: connecting")
+            self._look()
+            self._dialed_after = self._moves_seen
             client = await self._connect_fn()
             try:
                 if self._closed:
                     raise ThalovantConnectionError("Hub session is closed")
                 for event_name, handler in self._subscriptions:
                     self._bind(client, event_name, handler)
+                self._settling = client
                 await self._settle(client)
                 if self._closed:
                     raise ThalovantConnectionError("Hub session is closed")
             except BaseException:
+                self._settling = None
                 await self._retire(client)
                 raise
+            self._settling = None
             self._client = client
             self._link_proven = True
             self._linked_at = time.monotonic()
@@ -959,19 +993,51 @@ class AsyncHubSession:
 
     async def run(self) -> None:
         """Stay connected until :meth:`close`, by policy; see the class docstring."""
+        await self._run_watching(Moves())
+
+    def _look(self) -> bool:
+        """Look whether the computer has moved, while :meth:`run` is at work."""
+        if self._moves is None or not self._moves.moved():
+            return False
+        self._moves_seen += 1
+        self._supervisor.moved()
+        return True
+
+    def _look_and_wake(self) -> None:
+        if self._look():
+            self._waker().set()
+
+    @property
+    def _left_behind(self) -> bool:
+        """Whether the computer has moved since the last dial began."""
+        return self._dialed_after != self._moves_seen
+
+    async def _run_watching(self, moves: Moves) -> None:
+        self._moves = moves
+        # Beside everything else, so that a sleep during a dial is seen too.
+        watching = asyncio.ensure_future(moves.watch(self._look_and_wake))
+        try:
+            await self._keep_up()
+        finally:
+            watching.cancel()
+            self._moves = None
+
+    async def _keep_up(self) -> None:
         wake = self._waker()
+        quiet = self._quiet = asyncio.Event()
         while not self._closed:
-            if self._client is not None and _alive_now(self._client):
-                stopped = _stopped_event(self._client)
-                waiters = [asyncio.ensure_future(wake.wait())]
+            client = self._client
+            if client is not None and _alive_now(client):
+                quiet.clear()
+                if self._left_behind and not self._calls:
+                    await self._leave_behind(client)
+                    continue
+                events = [wake, quiet]
+                stopped = _stopped_event(client)
                 if stopped is not None:
-                    waiters.append(asyncio.ensure_future(stopped.wait()))
-                try:
-                    await asyncio.wait(waiters, timeout=self.policy.probe_seconds,
-                                       return_when=asyncio.FIRST_COMPLETED)
-                finally:
-                    for waiter in waiters:
-                        waiter.cancel()
+                    events.append(stopped)
+                await _first_of(events, self.policy.probe_seconds)
+                self._look()  # after a sleep this wait can end before the next look
                 wake.clear()
                 if self._closed:
                     break
@@ -1002,12 +1068,46 @@ class AsyncHubSession:
                 continue
             if self._closed or (self._client is not None and _alive_now(self._client)):
                 continue
+            if self._left_behind:  # it moved during the attempt, which says nothing of here
+                self._supervisor.moved()
+                continue
             log.debug("hub link: next attempt in %.0fs", decision.wait_seconds)
-            try:
-                await asyncio.wait_for(wake.wait(), decision.wait_seconds)
-            except asyncio.TimeoutError:
-                pass
             wake.clear()
+            await _first_of([wake], decision.wait_seconds)
+
+    async def _leave_behind(self, client: Any) -> None:
+        """Let go of a link the computer moved away from.
+
+        Its closing handshake may never be answered, so it does not hold up
+        the next dial for longer than :data:`_LEAVE_SECONDS`.
+        """
+        async with self._guard():
+            if self._client is not client or self._calls:
+                return
+            log.debug("hub link: replaced, the computer slept or changed network")
+            self._client = None
+            self._set_state(False)
+            closing = asyncio.ensure_future(self._close_left(client))
+            self._leaving.add(closing)
+            closing.add_done_callback(self._leaving.discard)
+            await asyncio.wait({closing}, timeout=_LEAVE_SECONDS)
+
+    async def _close_left(self, client: Any) -> None:
+        """Close a link left behind; only :meth:`close` cuts this short.
+
+        Its handlers stay known until then, so that unsubscribing one still
+        takes it off this link too.
+        """
+        try:
+            for _ in range(2):
+                with contextlib.suppress(Exception):
+                    await client.close()
+                    return
+        finally:
+            self._forget(client)
+
+    def _forget(self, client: Any) -> None:
+        self._bound = [bound for bound in self._bound if bound[3] is not client]
 
     async def _drop(self) -> None:
         client, self._client = self._client, None
@@ -1016,7 +1116,7 @@ class AsyncHubSession:
             await self._retire(client)
 
     async def _retire(self, client: Any) -> None:
-        self._bound = [bound for bound in self._bound if bound[3] is not client]
+        self._forget(client)
         # Run to the end even when this is cancelled again meanwhile: a client
         # nobody holds is not closed by anyone else.
         closing = asyncio.ensure_future(client.close())
@@ -1035,6 +1135,12 @@ class AsyncHubSession:
         if dial is not None and not dial.done():
             dial.cancel()
         await self._drop()
+        if self._leaving:
+            _done, late = await asyncio.wait(set(self._leaving), timeout=_LEFT_CLOSE_SECONDS)
+            for closing in late:
+                closing.cancel()
+            if late:
+                await asyncio.wait(late, timeout=_LEAVE_SECONDS)
 
     # -- calls ---------------------------------------------------------------
 
@@ -1044,7 +1150,8 @@ class AsyncHubSession:
         A question asked while a link that was up is down waits for the link
         to come back, as :meth:`HubSession.ask` does.
         """
-        return await self._call_ask(text, **kwargs)
+        with self._under_way():
+            return await self._call_ask(text, **kwargs)
 
     async def emit(self, event_type: str, data: Any = None, context: Any = None) -> Any:
         """``client.emit`` on a live link; a dead socket is dropped, not retried."""
@@ -1054,7 +1161,22 @@ class AsyncHubSession:
         """``client.reply``: answer a message back along the route it came."""
         return await self._call("reply", event, msg_type, data, context)
 
+    @contextlib.contextmanager
+    def _under_way(self) -> Iterator[None]:
+        """A call that :meth:`run` does not take the link from under."""
+        self._calls += 1
+        try:
+            yield
+        finally:
+            self._calls -= 1
+            if not self._calls and self._quiet is not None:
+                self._quiet.set()
+
     async def _call(self, method: str, *args: Any, **kwargs: Any) -> Any:
+        with self._under_way():
+            return await self._call_now(method, *args, **kwargs)
+
+    async def _call_now(self, method: str, *args: Any, **kwargs: Any) -> Any:
         if self._client is None or not _alive_now(self._client):
             await self.connect()
         client = self._client
@@ -1067,7 +1189,9 @@ class AsyncHubSession:
             # the hub answering, which proves a live, authenticated session.
             raise
         except Exception:
-            await self._drop_if_held(client)
+            # Not from under another call: if the link is gone, that one finds out.
+            if self._calls <= 1 or not _alive_now(client):
+                await self._drop_if_held(client)
             raise
 
     async def _drop_if_held(self, client: Any) -> None:
@@ -1182,6 +1306,16 @@ class AsyncHubSession:
             if wait is None and deadline - left - began < _NOTICEABLE_SECONDS:
                 return kwargs  # a dial that took no time costs the question none
             return {**kwargs, "timeout": handed_over(left, wait, explicit="timeout" in kwargs)}
+
+
+async def _first_of(events: list[asyncio.Event], timeout: float) -> None:
+    """Wait for any of *events*, or for *timeout*."""
+    waiters = [asyncio.ensure_future(event.wait()) for event in events]
+    try:
+        await asyncio.wait(waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for waiter in waiters:
+            waiter.cancel()
 
 
 def _consume(future: asyncio.Future[Any]) -> None:

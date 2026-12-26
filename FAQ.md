@@ -106,6 +106,10 @@ An address setting (a Matrix homeserver, a Mattermost URL) must be a public `htt
 **Why does `list_bridge_chats` answer `bridge_running` on Telegram?**
 Telegram lets only one reader fetch updates. Pause the bridge, wait a minute, then list the chats.
 
+## What happens when the computer sleeps or changes network?
+
+`AsyncHubSession.run()` replaces the link. It looks every 2 seconds for a new network or a sleep of more than 20 seconds, waits for the calls under way to end, then connects again; that last part takes as long as the hub and the network need. Measured with a hub on the same computer: a new link 0.76 seconds after a 25-second freeze. `HubSession` has no loop of its own and still finds out when its ping goes unanswered, about 30 seconds later. Implemented in `src/thalovant/_moves.py` and `AsyncHubSession._run_watching`; tested in `tests/test_moves.py`.
+
 ## Does `ask()` retry when the connection to the hub drops?
 
 It waits and sends, it does not resend. A question asked while a link that was up is down waits up to six seconds (never past `timeout`) for the link, then goes out. Once any of it has been written to the socket it is never sent again, because nothing says whether the hub already has it: that `ask()` raises, and whether to ask again is the person's call. Implemented in `AsyncThalovantClient._ask_reserved`, `HubSession.ask` and `AsyncHubSession.ask`; tested in `tests/test_question_over_a_dropped_link.py`. A session and its client share the six seconds (`tests/test_question_deadlines.py`).

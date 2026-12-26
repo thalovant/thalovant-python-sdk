@@ -4,6 +4,17 @@ Known issues, technical debt and security findings for `thalovant` (the Python S
 
 Test run behind this file: `python -m pytest -q` on Python 3.12, 1828 passed, 1 skipped (branch `feature/intercom-v1`, final-API round, 2026-11-11). `ruff`, `mypy` and `scripts/check-sdk-parity.py` also pass. (The 0.11.0 round before it: 1621 passed, 1 skipped.)
 
+## 2026-12-26: a session follows a sleep and a new network
+
+`AsyncHubSession.run()` replaces its link when the computer moved (`src/thalovant/_moves.py`, `tests/test_moves.py`). Known limits:
+
+- `HubSession`, the blocking one, does not notice: it has no loop, only the `probe()` its host calls.
+- A temporary IPv6 address that is renewed, or a VPN that starts, replaces a link that may still have worked. It costs one reconnection, never a question.
+- A sleep of less than 20 seconds on the same network is left to the ping. So is a VPN that changes neither address looked at.
+- Over HTTPS polling, the goodbye of the old link (`/disconnect`) goes on in the background after 250 ms. When it reaches the hub after the new link is up, it can end that one, which costs one more connection. The goodbye is sent a second time when the first is not acknowledged, so this can happen twice. Found by reading the code, not seen on a real hub.
+- When an old link fails to close twice, the session gives it up, and a handler unsubscribed after that is not taken off it (`AsyncHubSession._close_left`). Every other link is given up after one failure (`_retire`), as before.
+- `AsyncHubSession.close()` cancels its wait for an old link after five seconds. `AsyncThalovantClient.close()` then still finishes its own cleanup, as after any close that ran out of time; `wait_closed()` tells when.
+
 ## 2026-12-26: releases still upload with a stored token
 
 `thalovant` 0.14.8 to 0.14.10 have no provenance record on PyPI (`https://pypi.org/integrity/thalovant/<version>/<file>/provenance` answers 404): they were uploaded with `PYPI_API_TOKEN`, kept in the environment `pypi`, and not with trusted publishing. The token is long-lived; the environment limits it to `main` and `v*` tags.

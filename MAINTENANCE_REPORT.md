@@ -1,5 +1,17 @@
 # Maintenance Report
 
+## 2026-12-26: a session follows a sleep and a new network
+
+Changed: `src/thalovant/_moves.py` (new: `Moves`, `own_addresses`), `src/thalovant/session.py` (`AsyncHubSession.run`, `_run_watching`, `_keep_up`, `_leave_behind`, `_close_left`, `_under_way`, `on`, `LinkSupervisor.moved`), `tests/test_moves.py` (new), `docs/follow-the-computer-porting.md` (new), `contracts/sdk-parity.json`. Ported from the Rust SDK 0.19.22. Here several questions can run at once, so the link is replaced when the last call has ended.
+
+The parity reference moves from `6b71813d4c50` to `ebc9e9832711`. No version change: the release workflow sets it on merge.
+
+Verification: `tests/test_moves.py` (17 tests; undoing each of twelve parts of the change makes one of them fail), the full suite, `ruff`, `mypy` and `scripts/check-sdk-parity.py`. A process with a session on the in-process hub was frozen for 25 s, three times: a new link 0.76 s after it woke up, of which 0.75 s is the settle window. With the old connection gone silent behind a proxy, the new link was up 0.76 and 1.75 s after the move, in two runs. A real sleep of a computer and a real hub were not tried.
+
+CodeRabbit's review of the first version led to: a sleep during a dial is seen; the wait for an old link to close is bounded; a link that a question brought up is the one followed; a reply that fails leaves the link to the question on it; `on()` reaches a link that is still settling. Not changed: `HubSession` keeps its own rule for a failed reply. The second review: `close()` cancels the close of an old link itself, not only what waited for it, and a handler that is unsubscribed while the old link still closes comes off that link too; the porting brief names the calls that hold a link and the dials that are not tried again.
+
+Transparency Report: AI model Claude Opus 5.6 (Claude Code). Actions: wrote the change, the tests and these notes. Oversight: task set by the owner; CI; no line-by-line human review.
+
 ## 2026-12-26: the release tries PyPI trusted publishing before the stored token
 
 Changed: `.github/workflows/publish.yml` (job `publish`: step `Publish to PyPI with trusted publishing` now runs first and may fail while `PYPI_API_TOKEN` exists; step `Publish to PyPI with the stored token` runs only when that step failed; step `Say how the upload was made`), `QUICK_FACTS.md` (the release line said trusted publishing; the uploads were made with the token), `AUDIT.md`.
