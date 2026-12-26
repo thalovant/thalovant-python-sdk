@@ -168,15 +168,37 @@ jobs:
         if: steps.registry.outputs.exists == 'true'
         run: echo "thalovant ${{ steps.version.outputs.version }} is already published on PyPI."
 
-      - name: Publish to PyPI with API token
-        if: steps.registry.outputs.exists == 'false' && env.PYPI_API_TOKEN_FROM_SECRET != ''
+      # Trusted publishing first: PyPI accepts this repository, workflow and
+      # environment without any stored credential once they are registered as
+      # a trusted publisher for the package. While the stored token still
+      # exists, a refusal is not the end of the release: the next step uploads
+      # with the token and says so. Once the token is deleted, a refusal fails
+      # the release.
+      - name: Publish to PyPI with trusted publishing
+        id: trusted
+        if: steps.registry.outputs.exists == 'false'
+        continue-on-error: ${{ env.PYPI_API_TOKEN_FROM_SECRET != '' }}
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+
+      - name: Publish to PyPI with the stored token
+        id: stored
+        if: steps.registry.outputs.exists == 'false' && steps.trusted.outcome == 'failure' && env.PYPI_API_TOKEN_FROM_SECRET != ''
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           password: ${{ secrets.PYPI_API_TOKEN }}
+          # The refused attempt may have left files behind; never fail on one.
+          skip-existing: true
 
-      - name: Publish to PyPI with trusted publishing
-        if: steps.registry.outputs.exists == 'false' && env.PYPI_API_TOKEN_FROM_SECRET == ''
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+      - name: Say which credential published
+        if: steps.registry.outputs.exists == 'false'
+        env:
+          TRUSTED: ${{ steps.trusted.outcome }}
+        run: |
+          if [ "$TRUSTED" = "success" ]; then
+            echo "::notice::Published with trusted publishing. The stored PYPI_API_TOKEN is no longer needed and can be deleted."
+          else
+            echo "::warning::PyPI refused trusted publishing, so the stored PYPI_API_TOKEN was used. Register this repository, the workflow publish.yml and the environment pypi as a trusted publisher for the package on PyPI."
+          fi
 
       - name: Verify PyPI version
         env:

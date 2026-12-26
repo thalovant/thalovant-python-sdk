@@ -12,7 +12,7 @@
 | Errors | `ThalovantAPIError` (`status_code`, `code`, `detail` (else `message`), `problem`, `fields`, `retry_after_seconds`), `ThalovantPlanError`, `ThalovantAuthError` (`src/thalovant/errors.py`) |
 | Intercom errors | no `input` or `ctx` member at any depth of `problem` (`_drop_echoes`, `src/thalovant/control.py`) |
 | Token | `ApiToken` (`access_token`, `token_type`, `scopes`, `expires_at`, `token_id`, `ai_disclosure`) |
-| Release | merge to `main` with a new version -> `auto-release.yml` tags and dispatches `publish.yml` (PyPI trusted publishing) |
+| Release | merge to `main` with a new version -> `auto-release.yml` tags and dispatches `publish.yml` (tries PyPI trusted publishing first; uploads with the stored `PYPI_API_TOKEN` when PyPI refuses, as it did up to 0.14.10) |
 | Parity reference digest | `98ab2609ccfd515ceff2fd0aa4e6010594a0087238260a858bd1e87273f811f5` (0.14.2; `e1c20e173380...` on 0.14.1, `5a17762611ba...` on 0.14.0) |
 
 ## Sign-in (0.11.0)
