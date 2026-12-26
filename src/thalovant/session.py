@@ -1087,10 +1087,27 @@ class AsyncHubSession:
             log.debug("hub link: replaced, the computer slept or changed network")
             self._client = None
             self._set_state(False)
-            closing = asyncio.ensure_future(self._retire(client, tries=2))
+            closing = asyncio.ensure_future(self._close_left(client))
             self._leaving.add(closing)
             closing.add_done_callback(self._leaving.discard)
             await asyncio.wait({closing}, timeout=_LEAVE_SECONDS)
+
+    async def _close_left(self, client: Any) -> None:
+        """Close a link left behind; only :meth:`close` cuts this short.
+
+        Its handlers stay known until then, so that unsubscribing one still
+        takes it off this link too.
+        """
+        try:
+            for _ in range(2):
+                with contextlib.suppress(Exception):
+                    await client.close()
+                    return
+        finally:
+            self._forget(client)
+
+    def _forget(self, client: Any) -> None:
+        self._bound = [bound for bound in self._bound if bound[3] is not client]
 
     async def _drop(self) -> None:
         client, self._client = self._client, None
@@ -1098,16 +1115,14 @@ class AsyncHubSession:
         if client is not None:
             await self._retire(client)
 
-    async def _retire(self, client: Any, tries: int = 1) -> None:
-        self._bound = [bound for bound in self._bound if bound[3] is not client]
+    async def _retire(self, client: Any) -> None:
+        self._forget(client)
         # Run to the end even when this is cancelled again meanwhile: a client
         # nobody holds is not closed by anyone else.
-        for _ in range(tries):
-            closing = asyncio.ensure_future(client.close())
-            closing.add_done_callback(_consume)
-            with contextlib.suppress(Exception):
-                await asyncio.shield(closing)
-                return
+        closing = asyncio.ensure_future(client.close())
+        closing.add_done_callback(_consume)
+        with contextlib.suppress(Exception):
+            await asyncio.shield(closing)
 
     async def close(self) -> None:
         """Close the link and stop :meth:`run`. A closed session cannot be reopened."""
@@ -1124,6 +1139,8 @@ class AsyncHubSession:
             _done, late = await asyncio.wait(set(self._leaving), timeout=_LEFT_CLOSE_SECONDS)
             for closing in late:
                 closing.cancel()
+            if late:
+                await asyncio.wait(late, timeout=_LEAVE_SECONDS)
 
     # -- calls ---------------------------------------------------------------
 

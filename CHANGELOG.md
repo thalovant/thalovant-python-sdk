@@ -5,7 +5,7 @@
 - **`AsyncHubSession.run()` connects again as soon as the computer wakes up or changes network.** The link is gone then, but nothing says so: it took about 30 seconds for the ping to go unanswered. It now looks every 2 seconds, and replaces the link at the first look that finds a move. How long the new link then takes depends on the hub and the network. A call under way is not cut; the link is replaced after it. With no link, a wait between attempts ends at once.
   - Read first: `run()` looks every 2 seconds at the addresses the computer goes out from. Nothing is sent. Another address, such as a renewed temporary IPv6 one or that of a VPN, replaces the link once.
   - A sleep or a change of network while it is connecting is seen as well.
-  - An old link that does not finish closing holds up the new one for a quarter of a second at most. `close()` sees it to its end.
+  - An old link that does not finish closing holds up the new one for a quarter of a second at most. `close()` waits up to five seconds for it, then cancels it. A handler unsubscribed meanwhile hears nothing more from the old link.
   - `HubSession` is not changed: it has no loop of its own.
   - New: `LinkSupervisor.moved()`, for a program that keeps its own link with it. Tests: `tests/test_moves.py`. Porting brief: `docs/follow-the-computer-porting.md`.
 - **A reply or an emit that fails no longer closes a live link that another call of the `AsyncHubSession` is using.**

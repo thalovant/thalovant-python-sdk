@@ -11,6 +11,7 @@ Test run behind this file: `python -m pytest -q` on Python 3.12, 1828 passed, 1 
 - `HubSession`, the blocking one, does not notice: it has no loop, only the `probe()` its host calls.
 - A temporary IPv6 address that is renewed, or a VPN that starts, replaces a link that may still have worked. It costs one reconnection, never a question.
 - A sleep of less than 20 seconds on the same network is left to the ping. So is a VPN that changes neither address looked at.
+- Over HTTPS polling, the goodbye of the old link (`/disconnect`) goes on in the background after 250 ms. When it reaches the hub after the new link is up, it can end that one, which costs one more connection. Found by reading the code, not seen on a real hub.
 
 ## 2026-12-26: releases still upload with a stored token
 

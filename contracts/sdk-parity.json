@@ -1007,7 +1007,7 @@
       "src/thalovant/native_auth.py": "b43af96f0f72b281efffac6cd848b42f6128d72f99f2b29468be0cda02d4b69b",
       "src/thalovant/protocols.py": "73c3501b242e4d18d2f49e6bbaad2734ffe3930c87424897c2ec71bcba6c11ea",
       "src/thalovant/rich.py": "7b4046ead3abca687e7cd353e653ced2e60b66f6d0b8b776367e8172fe218beb",
-      "src/thalovant/session.py": "b1b50e312f0eb715b47551f0a3881aaf8ca445b18d7910a59433b0d21b29db9a",
+      "src/thalovant/session.py": "db697d50854a1ad8f64a4686cd98e0e7d2f020e8be93974a8572dc8ab16a109f",
       "src/thalovant/subscriptions.py": "69f4f2c03a0824912c35a29b9f3ac4e72ba4ad98d88da0ef337467b10cb826a3",
       "src/thalovant/transport.py": "5e7c9ca7cd29713536a274383c1b5c2876a3a617fcc1cc1236b492204446542c"
     }

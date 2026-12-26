@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from thalovant import AsyncHubSession, HubSessionPolicy, ThalovantConnectionError
+from thalovant import AsyncHubSession, HubSessionPolicy, ThalovantConnectionError, ThalovantHubKeyChangedError
 from thalovant._moves import Moves, own_addresses
 from thalovant.session import LinkSupervisor
 
@@ -31,6 +31,7 @@ class Client:
     def __init__(self) -> None:
         self.phase = "ready"
         self.answer = asyncio.Event()
+        self.handlers: dict[str, list] = {}
 
     def connection_info(self):
         return SimpleNamespace(phase=self.phase)
@@ -41,6 +42,19 @@ class Client:
 
     async def reply(self, *_args):
         return "replied"
+
+    async def emit(self, *_args):
+        await self.answer.wait()
+
+    def on(self, name, handler):
+        self.handlers.setdefault(name, []).append(handler)
+
+        def off():
+            self.handlers[name].remove(handler)
+            if not self.handlers[name]:
+                del self.handlers[name]
+
+        return off
 
     async def close(self):
         self.phase = "closed"
@@ -143,6 +157,26 @@ def test_a_link_is_not_taken_from_under_any_question_but_replies_go_out():
     asyncio.run(exercise())
 
 
+def test_a_link_is_not_taken_from_under_an_emit():
+    async def exercise():
+        computer = Computer()
+        session, built, _ = _building()
+        running = asyncio.ensure_future(session._run_watching(computer.moves()))
+        await _eventually(lambda: session.connected)
+        sending = asyncio.ensure_future(session.emit("speak"))
+        await asyncio.sleep(0.01)
+        computer.address = "198.51.100.7"
+        await _eventually(lambda: session._left_behind)
+        await asyncio.sleep(LOOK * 5)
+        assert len(built) == 1 and built[0].phase == "ready" and not sending.done()
+        built[0].answer.set()
+        await sending
+        await _eventually(lambda: len(built) == 2 and session.connected)
+        await _ended(session, running)
+
+    asyncio.run(exercise())
+
+
 def test_a_new_network_is_tried_at_once():
     async def exercise():
         computer = Computer()
@@ -239,6 +273,32 @@ def test_a_dial_that_fails_after_a_move_is_tried_again_at_once():
     asyncio.run(exercise())
 
 
+def test_a_dial_that_ends_the_session_ends_it_after_a_move_too():
+    async def exercise():
+        computer = Computer()
+        gate = asyncio.Event()
+        tries = 0
+
+        async def connect():
+            nonlocal tries
+            tries += 1
+            await gate.wait()
+            raise ThalovantHubKeyChangedError("another key")
+
+        session = AsyncHubSession(connect, policy=SLOW, settle_seconds=0)
+        running = asyncio.ensure_future(session._run_watching(computer.moves()))
+        await _eventually(lambda: tries == 1)
+        computer.address = "198.51.100.7"
+        await _eventually(lambda: session._left_behind)
+        gate.set()
+        with pytest.raises(ThalovantHubKeyChangedError):
+            await asyncio.wait_for(running, 2)
+        assert tries == 1
+        await session.close()
+
+    asyncio.run(exercise())
+
+
 def test_a_link_another_call_brought_up_is_followed_too():
     """run() can be waiting on the link before it: a client of one's own may not say that it stopped."""
 
@@ -285,7 +345,32 @@ def test_an_old_link_that_never_closes_does_not_hold_up_the_new_one(monkeypatch)
         await _eventually(lambda: len(built) == 2 and session.connected, timeout=2)
         assert session._leaving and not given_up
         await _ended(session, running)
+        assert given_up == [True] and not session._leaving
+
+    asyncio.run(exercise())
+
+
+def test_a_handler_taken_off_while_the_old_link_closes_hears_no_more_from_it():
+    async def exercise():
+        computer = Computer()
+        session, built, _ = _building()
+        heard: list[str] = []
+        off = session.on("speak", heard.append)
+        running = asyncio.ensure_future(session._run_watching(computer.moves()))
+        await _eventually(lambda: session.connected)
+        closed = asyncio.Event()
+        old, old.close = built[0], closed.wait
+        computer.address = "198.51.100.7"
+        await _eventually(lambda: len(built) == 2 and session.connected)
+        assert session._leaving
+        assert old.handlers == built[1].handlers == {"speak": [heard.append]}
+
+        off()
+        assert old.handlers == built[1].handlers == {}
+        closed.set()
         await _eventually(lambda: not session._leaving)
+        assert not session._bound
+        await _ended(session, running)
 
     asyncio.run(exercise())
 
@@ -339,18 +424,14 @@ def test_a_reply_that_fails_leaves_the_link_to_the_question_on_it():
 
 def test_a_subscription_made_while_a_link_settles_reaches_it():
     async def exercise():
+        early: list[str] = []
         heard: list[str] = []
 
         class Settling(Client):
             def __init__(self):
                 super().__init__()
-                self.handlers = {}
                 self._link = SimpleNamespace(stopped=lambda: self.stop, connection_info=self.connection_info)
                 self.stop = asyncio.Event()
-
-            def on(self, name, handler):
-                self.handlers[name] = handler
-                return lambda: self.handlers.pop(name, None)
 
         client = Settling()
 
@@ -358,7 +439,7 @@ def test_a_subscription_made_while_a_link_settles_reaches_it():
             return client
 
         session = AsyncHubSession(connect, policy=SLOW, settle_seconds=0.1)
-        session.on("before", heard.append)
+        session.on("before", early.append)
         dial = asyncio.ensure_future(session.connect())
         await _eventually(lambda: "before" in client.handlers)
         assert not session.held
@@ -366,7 +447,10 @@ def test_a_subscription_made_while_a_link_settles_reaches_it():
         gone = session.on("gone", heard.append)
         gone()
         await dial
-        assert session.connected and set(client.handlers) == {"before", "during"}
+        assert session.connected
+        assert client.handlers == {"before": [early.append], "during": [heard.append]}
+        client.handlers["during"][0]("a word")
+        assert heard == ["a word"] and not early
         await session.close()
 
     asyncio.run(exercise())
