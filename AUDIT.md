@@ -17,7 +17,7 @@ Test run behind this file: `python -m pytest -q` on Python 3.12, 1828 passed, 1 
 
 ## 2026-12-26: fixed, releases no longer depend on a stored PyPI token
 
-`thalovant` 0.14.10 and earlier were uploaded with the long-lived `PYPI_API_TOKEN`. 0.14.11 was uploaded with trusted publishing, and PyPI holds its provenance record. The stored token was then deleted from the `pypi` environment. A trusted publishing step that fails now fails the release, instead of falling back (`.github/workflows/publish.yml`, step `Publish to PyPI with trusted publishing`): correct the publisher on PyPI and run the job again.
+`thalovant` 0.14.10 and earlier were uploaded with the long-lived `PYPI_API_TOKEN`. 0.14.11 was uploaded with trusted publishing, and PyPI holds its provenance record. The stored token was then deleted from the `pypi` environment. The workflow has no fallback any more (`.github/workflows/publish.yml`): when trusted publishing fails, correct the publisher on PyPI and run the job again. An upload that stopped after one file is finished by that run: a version counts as published only with its wheel and its source, and files already there are skipped. Before, any file made the run skip the upload and still end green.
 
 ## 2026-12-25: review comments left open on merged pull requests
 

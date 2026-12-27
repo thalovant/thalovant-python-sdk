@@ -2,9 +2,9 @@
 
 ## 2026-12-26: the stored PyPI token is gone
 
-Changed: AUDIT and QUICK_FACTS. The secret `PYPI_API_TOKEN` of the `pypi` environment was deleted. No workflow and no SDK source changed: `publish.yml` already runs without it.
+Changed: `.github/workflows/publish.yml`, AUDIT and QUICK_FACTS. The secret `PYPI_API_TOKEN` of the `pypi` environment was deleted, so the steps that used it are gone. The stored token also finished an upload that had stopped halfway; now a second run does (review of #141). No SDK source changed.
 
-Verification: PyPI's provenance record of 0.14.11 names this repository, `publish.yml` and the environment `pypi`; no other workflow here reads the secret. Not verified: a release without the token stored; the next one shows it.
+Verification: PyPI's provenance record of 0.14.11 names this repository, `publish.yml` and the environment `pypi`; no other workflow here reads the secret. The two registry checks were run against PyPI for 0.14.11 and a version that does not exist, and against an answer with the wheel only. Not verified: a release with this workflow; the next one shows it.
 
 Transparency Report: AI model Claude Opus 5.6 (Claude Code). Actions: checked the last releases and the workflow, deleted the secret, wrote these notes. Oversight: the owner approved the deletion; no line-by-line human review.
 
