@@ -43,7 +43,6 @@ jobs:
       attestations: write
       artifact-metadata: write
     env:
-      PYPI_API_TOKEN_FROM_SECRET: ${{ secrets.PYPI_API_TOKEN }}
       RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag || '' }}
 
     steps:
@@ -84,6 +83,7 @@ jobs:
           PACKAGE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
           import os
           import urllib.error
           import urllib.request
@@ -92,7 +92,9 @@ jobs:
           url = f"https://pypi.org/pypi/thalovant/{version}/json"
           try:
               with urllib.request.urlopen(url) as response:
-                  exists = response.status == 200
+                  # Both files: an upload that stopped halfway is not published.
+                  kinds = {file["packagetype"] for file in json.load(response)["urls"]}
+                  exists = {"bdist_wheel", "sdist"} <= kinds
           except urllib.error.HTTPError as error:
               if error.code == 404:
                   exists = False
@@ -168,43 +170,21 @@ jobs:
         if: steps.registry.outputs.exists == 'true'
         run: echo "thalovant ${{ steps.version.outputs.version }} is already published on PyPI."
 
-      # Trusted publishing first: PyPI accepts this repository, workflow and
-      # environment without any stored credential once they are registered as
-      # a trusted publisher for the package. While the stored token still
-      # exists, a failure here is not the end of the release: the next step uploads
-      # with the token. Once the token is deleted, a failure here
-      # fails the release.
+      # PyPI accepts this repository, workflow and environment as a trusted
+      # publisher; no credential is stored. After a failure, correct the
+      # publisher on PyPI and run the job again: it uploads what is missing.
       - name: Publish to PyPI with trusted publishing
-        id: trusted
         if: steps.registry.outputs.exists == 'false'
-        continue-on-error: ${{ env.PYPI_API_TOKEN_FROM_SECRET != '' }}
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
-
-      - name: Publish to PyPI with the stored token
-        id: stored
-        if: steps.registry.outputs.exists == 'false' && steps.trusted.outcome == 'failure' && env.PYPI_API_TOKEN_FROM_SECRET != ''
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
-          password: ${{ secrets.PYPI_API_TOKEN }}
-          # The failed attempt may have uploaded files; never fail on one.
           skip-existing: true
-
-      - name: Say how the upload was made
-        if: steps.registry.outputs.exists == 'false'
-        env:
-          TRUSTED: ${{ steps.trusted.outcome }}
-        run: |
-          if [ "$TRUSTED" = "success" ]; then
-            echo "::notice::Published with trusted publishing. The stored PYPI_API_TOKEN is no longer needed and can be deleted."
-          else
-            echo "::warning::The trusted publishing step failed and the upload with the stored PYPI_API_TOKEN completed (files already on PyPI were skipped). The log of the trusted publishing step gives the reason. If PyPI answered that no trusted publisher matches, register this repository, the workflow publish.yml and the environment pypi for the package on PyPI."
-          fi
 
       - name: Verify PyPI version
         env:
           PACKAGE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           python - <<'PY'
+          import json
           import os
           import time
           import urllib.error
@@ -215,15 +195,16 @@ jobs:
           for attempt in range(1, 13):
               try:
                   with urllib.request.urlopen(url) as response:
-                      if response.status == 200:
-                          print(f"Verified thalovant {version} on PyPI.")
-                          raise SystemExit(0)
+                      kinds = {file["packagetype"] for file in json.load(response)["urls"]}
+                  if {"bdist_wheel", "sdist"} <= kinds:
+                      print(f"Verified the wheel and the source of thalovant {version} on PyPI.")
+                      raise SystemExit(0)
               except urllib.error.HTTPError as error:
                   if error.code != 404:
                       raise
               time.sleep(10)
 
-          raise SystemExit(f"thalovant {version} was not visible on PyPI after waiting.")
+          raise SystemExit(f"thalovant {version} did not have its wheel and its source on PyPI after waiting.")
           PY
 
       - name: Attach distributions and SBOM to the GitHub release

@@ -1,5 +1,13 @@
 # Maintenance Report
 
+## 2026-12-26: the stored PyPI token is gone
+
+Changed: `.github/workflows/publish.yml`, AUDIT and QUICK_FACTS. The secret `PYPI_API_TOKEN` of the `pypi` environment was deleted, so the steps that used it are gone. The stored token also finished an upload that had stopped halfway; now a second run does (review of #141). No SDK source changed.
+
+Verification: PyPI's provenance record of 0.14.11 names this repository, `publish.yml` and the environment `pypi`; no other workflow here reads the secret. The two registry checks were run against PyPI for 0.14.11 and a version that does not exist, and against an answer with the wheel only. Not verified: a release with this workflow; the next one shows it.
+
+Transparency Report: AI model Claude Opus 5.6 (Claude Code). Actions: checked the last releases and the workflow, deleted the secret, wrote these notes. Oversight: the owner approved the deletion; no line-by-line human review.
+
 ## 2026-12-26: a timing test no longer fails on a slow runner
 
 Changed: `tests/test_ask_windows.py`, `docs/follow-the-computer-porting.md` (how Rust treats a reply that is going out). No SDK source: no version, no release. Why: `test_ask_windows_are_clipped_to_original_budget` gave a question 40 ms; a CI runner took longer and Python 3.11 failed on #139. It now gives 500 ms and still ends far before the ten-second settle window it guards against.

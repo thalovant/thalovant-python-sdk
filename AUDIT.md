@@ -15,12 +15,9 @@ Test run behind this file: `python -m pytest -q` on Python 3.12, 1828 passed, 1 
 - When an old link fails to close twice, the session gives it up, and a handler unsubscribed after that is not taken off it (`AsyncHubSession._close_left`). Every other link is given up after one failure (`_retire`), as before.
 - `AsyncHubSession.close()` cancels its wait for an old link after five seconds. `AsyncThalovantClient.close()` then still finishes its own cleanup, as after any close that ran out of time; `wait_closed()` tells when.
 
-## 2026-12-26: releases still upload with a stored token
+## 2026-12-26: fixed, releases no longer depend on a stored PyPI token
 
-`thalovant` 0.14.8 to 0.14.10 have no provenance record on PyPI (`https://pypi.org/integrity/thalovant/<version>/<file>/provenance` answers 404): they were uploaded with `PYPI_API_TOKEN`, kept in the environment `pypi`, and not with trusted publishing. The token is long-lived; the environment limits it to `main` and `v*` tags.
-
-- **Changed here:** `.github/workflows/publish.yml` tries trusted publishing first and falls back to the token only when that step fails (steps `Publish to PyPI with trusted publishing`, `Publish to PyPI with the stored token`, `Say how the upload was made`).
-- **Still open, needs the PyPI account:** register `thalovant/thalovant-python-sdk`, workflow `publish.yml`, environment `pypi` as a trusted publisher of the project, then delete `PYPI_API_TOKEN` after one release shows the notice.
+`thalovant` 0.14.10 and earlier were uploaded with the long-lived `PYPI_API_TOKEN`. 0.14.11 was uploaded with trusted publishing, and PyPI holds its provenance record. The stored token was then deleted from the `pypi` environment. The workflow has no fallback any more (`.github/workflows/publish.yml`): when trusted publishing fails, correct the publisher on PyPI and run the job again. An upload that stopped after one file is finished by that run: a version counts as published only with its wheel and its source, and files already there are skipped. Before, any file made the run skip the upload and still end green.
 
 ## 2026-12-25: review comments left open on merged pull requests
 
