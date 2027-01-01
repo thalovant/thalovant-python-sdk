@@ -1,5 +1,17 @@
 # Maintenance Report
 
+## 2027-01-01: the version commit is pushed by an app; main takes pull requests only
+
+Why: since 2027-01-01 every default branch of the organisation refuses a direct push (rule "pull request required", after the intruder's pushes of 2026-12-31). Auto Release pushed its version commit to `main` with the workflow token, so every release would have stopped at that push.
+
+Changed: `.github/workflows/auto-release.yml`, job `plan`. The commit is made as before and pushed with a GitHub App token (`actions/create-github-app-token`, pinned to a commit). The app's client id and key are the variable `VERSION_COMMIT_APP_CLIENT_ID` and the secret `VERSION_COMMIT_APP_PRIVATE_KEY` of the new environment `release-commit`, which hands them to runs on `main` only. The token is made only when there is a commit to push and is limited to this repository. The commit message ends with `[skip ci]`: an app's push starts workflows, the workflow token's did not, and the `release` job already tests that commit. The checkout no longer keeps the workflow token.
+
+Not changed: what is released and when.
+
+Verification: the workflow parses and its plan script compiles (checked on a cluster pod). Not run: Actions is off in this repository since 2026-12-31, and the environment has no key yet. The first release after both is the real test.
+
+Transparency Report: AI model Claude Fable 5.2 (Claude Code). Actions: rewrote the push, wrote this entry. Oversight: the owner's decision of 2027-01-01 on who pushes the version commit; pull request review.
+
 ## 2026-12-26: the stored PyPI token is gone
 
 Changed: `.github/workflows/publish.yml`, AUDIT and QUICK_FACTS. The secret `PYPI_API_TOKEN` of the `pypi` environment was deleted, so the steps that used it are gone. The stored token also finished an upload that had stopped halfway; now a second run does (review of #141). No SDK source changed.

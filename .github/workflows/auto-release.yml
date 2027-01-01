@@ -28,6 +28,9 @@ jobs:
     needs: sdk-parity
     name: Plan release version
     runs-on: ubuntu-latest
+    # Holds the key of the app that pushes the version commit, and hands it
+    # to runs on main only.
+    environment: release-commit
     timeout-minutes: 30
     outputs:
       release_needed: ${{ steps.plan.outputs.release_needed }}
@@ -38,6 +41,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          # The push below uses that app's token, not the workflow's.
+          persist-credentials: false
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
@@ -133,8 +138,12 @@ jobs:
               git("config", "user.name", "github-actions[bot]")
               git("config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
               git("add", "pyproject.toml", "src/thalovant/_version.py")
-              git("commit", "-m", f"release: bump Python SDK to {next_version}")
-              git("push", "origin", "HEAD:main")
+              # [skip ci]: an app's push starts workflows, which the workflow token's
+              # did not. The release job tests this very commit.
+              git("commit", "-m", f"release: bump Python SDK to {next_version} [skip ci]")
+              # Pushed by the next steps, with the app's token.
+              with open(os.environ["GITHUB_OUTPUT"], "a") as flag:
+                  flag.write("version_commit=true\n")
               current = next_version
 
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
@@ -143,6 +152,26 @@ jobs:
               output.write(f"tag=v{current}\n")
               output.write(f"release_sha={git('rev-parse', 'HEAD')}\n")
           PY
+
+      # main takes changes through pull requests only. The version commit is
+      # the one exception: one GitHub App may push it. Its client id and key
+      # live in the release-commit environment, which only a run on main
+      # receives. The token is made after the plan, only when there is a
+      # commit to push, and is good for this repository alone.
+      - name: Mint the app token for the version commit
+        if: steps.plan.outputs.version_commit == 'true'
+        id: version-app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.VERSION_COMMIT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.VERSION_COMMIT_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Push the version commit to main
+        if: steps.plan.outputs.version_commit == 'true'
+        env:
+          VERSION_COMMIT_TOKEN: ${{ steps.version-app.outputs.token }}
+        run: git push "https://x-access-token:${VERSION_COMMIT_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main
 
   planned-parity:
     needs: plan
