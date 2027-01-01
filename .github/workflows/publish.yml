@@ -29,19 +29,22 @@ jobs:
       source_ref: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag || github.sha }}
       release: true
 
-  publish:
+  # Three jobs, so that nothing a test installs can reach what is published:
+  #   test     installs the package with its test dependencies and runs the
+  #            tests. It can read the repository and nothing else, and no
+  #            file of its own goes further.
+  #   build    builds the distributions with the build tool alone (none of
+  #            the test dependencies) and hands them on as an artifact.
+  #   publish  holds the PyPI identity. It installs nothing and runs no code
+  #            of this repository: it takes the artifact, attests it and
+  #            uploads it.
+  test:
     needs: sdk-parity
-    name: Build and publish
+    name: Test
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment:
-      name: pypi
-      url: https://pypi.org/p/thalovant
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
-      artifact-metadata: write
+      contents: read
     env:
       RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag || '' }}
 
@@ -50,16 +53,45 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ env.RELEASE_TAG || github.sha }}
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
 
-      - name: Install package and release tooling
+      - name: Install package and test tooling
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
+
+      - name: Run tests
+        run: python -m pytest -q
+
+  build:
+    needs: sdk-parity
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      exists: ${{ steps.registry.outputs.exists }}
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag || '' }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.RELEASE_TAG || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
 
       - name: Read package version
         id: version
@@ -104,16 +136,22 @@ jobs:
           print(f"exists={str(exists).lower()}")
           PY
 
-      - name: Run tests
-        run: python -m pytest -q
-
       - name: Build distributions
         run: |
           rm -rf dist
+          python -m pip install --upgrade pip build
           python -m build
 
       - name: Check distribution metadata
         run: pipx run twine check dist/*   # isolated: twine needs rich>=14.3.3, ovos-utils pins rich~=13.7
+
+      # Handed on before anything else is installed in this job.
+      - name: Keep the distributions
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
 
       - name: Build reproducible CycloneDX SBOM from the wheel
         id: artifacts
@@ -153,7 +191,43 @@ jobs:
               raise SystemExit("generated CycloneDX SBOM lacks an attestation identity field")
           path.write_text(json.dumps(bom, sort_keys=True, separators=(",", ":")) + "\n")
           PY
-          echo "sbom=$GITHUB_WORKSPACE/$sbom" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the SBOM
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: sbom
+          path: release-artifacts/
+          if-no-files-found: error
+
+  publish:
+    needs: [build, test]
+    name: Publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: pypi
+      url: https://pypi.org/p/thalovant
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag || '' }}
+      PACKAGE_VERSION: ${{ needs.build.outputs.version }}
+
+    steps:
+      - name: Take the distributions
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: dist
+          path: dist
+
+      - name: Take the SBOM
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: sbom
+          path: release-artifacts
 
       - name: Attest distribution provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -164,26 +238,26 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: dist/*
-          sbom-path: ${{ steps.artifacts.outputs.sbom }}
+          sbom-path: release-artifacts/thalovant-${{ needs.build.outputs.version }}.cdx.json
 
       - name: Publish skipped
-        if: steps.registry.outputs.exists == 'true'
-        run: echo "thalovant ${{ steps.version.outputs.version }} is already published on PyPI."
+        if: needs.build.outputs.exists == 'true'
+        run: echo "thalovant ${{ needs.build.outputs.version }} is already published on PyPI."
 
       # PyPI accepts this repository, workflow and environment as a trusted
       # publisher; no credential is stored. After a failure, correct the
       # publisher on PyPI and run the job again: it uploads what is missing.
       - name: Publish to PyPI with trusted publishing
-        if: steps.registry.outputs.exists == 'false'
+        if: needs.build.outputs.exists == 'false'
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           skip-existing: true
 
       - name: Verify PyPI version
         env:
-          PACKAGE_VERSION: ${{ steps.version.outputs.version }}
+          PACKAGE_VERSION: ${{ needs.build.outputs.version }}
         run: |
-          python - <<'PY'
+          python3 - <<'PY'
           import json
           import os
           import time
@@ -211,7 +285,8 @@ jobs:
         if: env.RELEASE_TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          SBOM: ${{ steps.artifacts.outputs.sbom }}
+          GH_REPO: ${{ github.repository }}
+          SBOM: release-artifacts/thalovant-${{ needs.build.outputs.version }}.cdx.json
         run: |
           EXISTING_ASSETS="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')"
           mapfile -t artifacts < <(find dist -maxdepth 1 -type f -print | sort)

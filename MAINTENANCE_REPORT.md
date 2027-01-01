@@ -1,5 +1,17 @@
 # Maintenance Report
 
+## 2027-01-01: the job that can publish installs nothing
+
+Why: the publish job installed the test dependencies (packages of OpenVoiceOS and HiveMind, open version ranges) and ran the tests while holding the PyPI identity and a write token. Those projects' credentials were taken on 2026-12-31; one bad release of theirs could have published `thalovant` under our name (security review of 2027-01-01, finding 2).
+
+Changed: `.github/workflows/publish.yml` is three jobs: `test` (installs, tests, read-only), `build` (`python -m build` with the build tool alone, files handed on as an artifact, then the SBOM), `publish` (environment `pypi`: takes the artifact, attests, uploads, verifies, attaches; no checkout, no install). `.github/workflows/auto-release.yml`: the workflow token is read-only by default; `test` installs and tests, `release` only creates the GitHub release and starts the publish run. `AUDIT.md`.
+
+Not changed: what is built, the attestations, the trusted publisher on PyPI (same workflow file and environment), the approval before `publish`.
+
+Verification: both workflows parse and their embedded scripts compile (checked on a cluster pod); the publish job holds no checkout and no install step. Not run: Actions is off here since 2026-12-31. The first release is the real test.
+
+Transparency Report: AI model Claude Fable 5.2 (Claude Code). Actions: split the two workflows, wrote the entries. Oversight: the owner asked on 2027-01-01 whether the SDKs are sound; pull request review.
+
 ## 2027-01-01: the version commit is pushed by an app; main takes pull requests only
 
 Why: since 2027-01-01 every default branch of the organisation refuses a direct push (rule "pull request required", after the intruder's pushes of 2026-12-31). Auto Release pushed its version commit to `main` with the workflow token, so every release would have stopped at that push.

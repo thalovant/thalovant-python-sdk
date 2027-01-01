@@ -4,6 +4,14 @@ Known issues, technical debt and security findings for `thalovant` (the Python S
 
 Test run behind this file: `python -m pytest -q` on Python 3.12, 1828 passed, 1 skipped (branch `feature/intercom-v1`, final-API round, 2026-11-11). `ruff`, `mypy` and `scripts/check-sdk-parity.py` also pass. (The 0.11.0 round before it: 1621 passed, 1 skipped.)
 
+## 2027-01-01: the job that can publish installs nothing
+
+Before this date `publish.yml` installed the package with its test dependencies (`pip install -e ".[dev]"`: `hivemind-bus-client`, `poorman-handshake`, `ovos-spec-tools`, open version ranges, no hashes) and ran the tests in the job that holds the PyPI identity and a write token. A bad release of one of those packages could have published `thalovant` with a valid attestation. The credentials of those projects were taken in the theft of 2026-12-31.
+
+- Now: `.github/workflows/publish.yml` has three jobs. `test` installs and tests with `contents: read`. `build` runs `python -m build` with the build tool alone and hands the files on as an artifact. `publish` (environment `pypi`) has no checkout and no install: it attests and uploads the artifact. `.github/workflows/auto-release.yml` is split the same way: `test` is read-only, `release` installs nothing.
+- Still true: `build` fetches `build` and `hatchling` from PyPI without hashes, and the SBOM step installs the wheel's own dependencies (after the files are handed on).
+- Not run: Actions is off in this repository since 2026-12-31. The first release is the test.
+
 ## 2026-12-26: a session follows a sleep and a new network
 
 `AsyncHubSession.run()` replaces its link when the computer moved (`src/thalovant/_moves.py`, `tests/test_moves.py`). Known limits:

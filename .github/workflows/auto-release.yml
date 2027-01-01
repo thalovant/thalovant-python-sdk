@@ -7,9 +7,10 @@ on:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
+# Read-only unless a job says otherwise: the version commit is pushed by an
+# app (job plan), and only the last job creates the release.
 permissions:
-  actions: write
-  contents: write
+  contents: read
 
 concurrency:
   group: auto-release-python-${{ github.ref }}
@@ -183,12 +184,16 @@ jobs:
       source_ref: ${{ needs.plan.outputs.release_sha }}
       release: true
 
-  release:
+  # Installs the package with its test dependencies, so it is given nothing:
+  # it can read the repository, and no file of its own goes further.
+  test:
     needs: [plan, planned-parity]
     if: needs.plan.outputs.release_needed == 'true'
-    name: Release unpublished version
+    name: Test the version to release
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -221,6 +226,19 @@ jobs:
         if: needs.plan.outputs.release_needed == 'true'
         run: pipx run twine check dist/*   # isolated: twine needs rich>=14.3.3, ovos-utils pins rich~=13.7
 
+  # Installs nothing and runs no code of this repository.
+  release:
+    needs: [plan, test]
+    if: needs.plan.outputs.release_needed == 'true'
+    name: Release unpublished version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write   # the tag and the GitHub release
+      actions: write    # start the publish workflow
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
       - name: Create GitHub release
         if: needs.plan.outputs.release_needed == 'true'
         env:
