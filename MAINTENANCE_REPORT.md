@@ -1,5 +1,19 @@
 # Maintenance Report
 
+## 2027-01-01: a redirect of the WebSocket request is not followed
+
+Why: the URL of that request holds the access key. aiohttp followed a redirect from `wss://` to `http://` or to another host, and no other SDK does.
+
+Changed: `_refusing_redirects` and the WSS connect error in `src/thalovant/_hive.py`. Docs: `docs/cleartext-and-tls.md`, CHANGELOG (also the other fixes of this day), AUDIT, SUGGESTIONS, and the digest row in QUICK_FACTS. The parity reference follows. Tests: three in `tests/test_cleartext_and_tls.py`.
+
+Not changed: retries, and HTTPS polling, which already refused redirects.
+
+Caveat: a session the caller supplies still follows redirects over WebSocket; the docs show how to stop it.
+
+Verification: the changed Python files parse, and `scripts/check-sdk-parity.py` accepts the reference. The redirect path was read in aiohttp 3.11.0, 3.13.5 and 3.14.5. **Not run: the test suite, `ruff`, `mypy` and the builds**, by whoever wrote this.
+
+Transparency Report: AI model Claude Opus 5.6 (Claude Code). Actions: wrote the fix, its tests and this entry. Oversight: written at the owner's request, reviewed through the pull request.
+
 ## 2027-01-01: `ca_file` no longer needs the default certificates
 
 With `ca_file` or `self_signed=True`, the SDK's own session still read the default store first, so an empty or broken `REQUESTS_CA_BUNDLE` stopped a link that does not use it; now the SDK loads only the store in use (`src/thalovant/_hive.py`, `_aiohttp.py`; review of pull request 144). Tests added and the parity reference refreshed; **the test suite, `ruff`, `mypy` and the builds were not run** by whoever wrote this. Transparency Report: AI model Claude Opus 5.6 (Claude Code), fix, tests and this entry, at the owner's request, reviewed through the pull request.
@@ -48,7 +62,7 @@ Why: the WebSocket URL carries the hub access key, and `ws://` was accepted for 
 
 Changed: `src/thalovant/_cleartext.py` (new: the rule and its message), `_hive.py`, `_aiohttp.py`, `_question.py`, `client.py`, `transport.py`, `cli.py`. New keyword arguments `allow_cleartext=False` and `ca_file=None`, and `--allow-cleartext` and `--ca-file`. `self_signed=True` logs one warning for each connection. `contracts/sdk-parity.json`: the reference moves, so every consumer has to record it. Docs: `docs/cleartext-and-tls.md` (the rule for all SDKs), API reference, protocols, CLI, README, FAQ, QUICK_FACTS, CHANGELOG, AUDIT, SUGGESTIONS.
 
-Caveats: a hub reached over `ws://` on a local network stops connecting until the caller opts in or moves to `wss://`. One point stays open, in `AUDIT.md`: redirects.
+Caveats: a hub reached over `ws://` on a local network stops connecting until the caller opts in or moves to `wss://`. Redirects were left open here and closed the same day (above).
 
 Not changed: `wss://`, HTTPS polling and MQTT without the new options. MQTT already refused a broker without TLS.
 

@@ -295,6 +295,32 @@ def _load_ca_file(ca_file: str) -> ssl.SSLContext:
         ) from None
 
 
+class _RedirectedError(ThalovantConnectionError):
+    """The hub's address answered the WebSocket request with a redirect, which was not followed."""
+
+
+def _refusing_redirects() -> aiohttp.TraceConfig:
+    """For a session of the SDK's: a redirect it would follow raises :class:`_RedirectedError`.
+
+    The URL of the WebSocket request holds the access key, and a redirect that
+    repeats it can lead off TLS or to another host. ``ws_connect`` has no
+    option to refuse one. aiohttp announces a redirect before it reads where
+    it leads, so nothing is looked up or sent there.
+    """
+    trace: aiohttp.TraceConfig = _aio().TraceConfig()
+
+    async def refuse(_session: Any, _context: Any, redirect: Any) -> None:
+        """Drop the answer's connection and stop the request."""
+        redirect.response.close()
+        # Without the address it names: that can repeat the access key.
+        raise _RedirectedError(
+            "the address answered with a redirect, which is not followed. Use the hub's own address."
+        )
+
+    trace.on_request_redirect.append(refuse)
+    return trace
+
+
 class AsyncHiveMindTransport:
     """One hub connection, reconnectable, with subscriptions that outlive it.
 
@@ -446,7 +472,9 @@ class AsyncHiveMindTransport:
         if self._external_session is not None:
             return self._external_session
         if self._own_session is None or self._own_session.closed:
-            self._own_session = _aiohttp.new_session(tls=self._ssl(), cookie_jar=_aio().DummyCookieJar())
+            self._own_session = _aiohttp.new_session(
+                tls=self._ssl(), cookie_jar=_aio().DummyCookieJar(), trace_configs=[_refusing_redirects()]
+            )
         return self._own_session
 
     async def aclose(self) -> None:
@@ -1497,6 +1525,8 @@ class AsyncHiveMindWSSTransport(AsyncHiveMindTransport):
             return ThalovantHubRefusedError("HiveMind WSS connect failed: the hub refused the credentials.")
         if isinstance(error, ThalovantHubKeyChangedError):
             return ThalovantHubKeyChangedError("HiveMind WSS connect failed: the hub's Noise key is not the one pinned.")
+        if isinstance(error, _RedirectedError):
+            return ThalovantConnectionError(f"HiveMind WSS connect failed: {error}")
         return ThalovantConnectionError("HiveMind WSS connect failed.")
 
 

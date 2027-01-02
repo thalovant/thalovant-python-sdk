@@ -7,6 +7,10 @@
   - `AsyncHubSession.run()` raises it at once instead of retrying. `HubSession` stops connecting in the background and logs the reason once. `doctor()` and `thalovant health` name it. Every other failure is retried as before.
   - HTTPS polling and MQTT already refused to run without TLS. Nothing changes there.
 - **New: `ca_file`**, a PEM bundle to check the hub's certificate against, for a hub with its own CA. On the clients, the three transports and the command line (`--ca-file`). Use it in place of `self_signed=True`, which checks nothing.
+  - An empty or blank `ca_file` raises `ValueError`. It is never read as "use the public authorities".
+  - The SDK does not load the default certificates for a link with `ca_file` or `self_signed=True`, so a broken `REQUESTS_CA_BUNDLE` does not stop it.
+- **A redirect of the WebSocket request is no longer followed.** It could lead off TLS with the access key in the URL. The connection fails with a `ThalovantConnectionError` that says so, and is retried like any other. Read first: a hub address that redirects stops working; use the hub's own address. A session you pass in still follows redirects: see `docs/cleartext-and-tls.md`.
+- **A `ws://` link to this computer never goes through a proxy** named by `HTTP_PROXY` or `ALL_PROXY`, with or without `NO_PROXY`. An API at `http://localhost` is reached directly too.
 - **`self_signed=True` logs a warning** on `thalovant.transport`, once for each connection.
 - The rule, for every SDK: `docs/cleartext-and-tls.md`. Tests: `tests/test_cleartext_and_tls.py`.
 - **`AsyncHubSession.run()` connects again as soon as the computer wakes up or changes network.** The link is gone then, but nothing says so: it took about 30 seconds for the ping to go unanswered. It now looks every 2 seconds, and replaces the link at the first look that finds a move. How long the new link then takes depends on the hub and the network. A call under way is not cut; the link is replaced after it. With no link, a wait between attempts ends at once.

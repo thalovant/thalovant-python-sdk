@@ -1,11 +1,5 @@
 # Suggestions: thalovant (Python SDK)
 
-## Refuse redirects on the WebSocket link
-
-- **Problem:** aiohttp's `ws_connect` follows a redirect from `wss://` to `http://` (`AUDIT.md`, 2027-01-01).
-- **Proposal:** on the SDK's own session, a `TraceConfig` whose `on_request_redirect` raises. A session the caller gives cannot be covered that way.
-- **Impact:** low effort. A hub behind a redirecting proxy stops connecting, so it needs a changelog line.
-
 ## `connect()` and `ask()` on a link the hub is about to refuse
 
 - **Problem:** after an XX handshake `connect()` returns before the hub has judged the client's key (`AsyncHiveMindTransport._attempt`, `src/thalovant/_hive.py`). Sends, `healthcheck()` and `doctor()` wait for the verdict; plain `connect()` does not, and `ask()` on a refused WebSocket link fails with "HiveMind transport stopped: ... closed (1008)" instead of `ThalovantClientKeyRejectedError`.

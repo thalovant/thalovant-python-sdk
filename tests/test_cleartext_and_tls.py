@@ -20,13 +20,18 @@ import base64
 import copy
 import json
 import logging
+import socket
 import ssl
 import threading
 import time
+import traceback
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
+import aiohttp
 import pytest
 from test_client import FakeTransport
 from test_noise_lifecycle import Broker, Channel
@@ -565,6 +570,140 @@ def test_a_session_of_the_callers_is_given_no_proxy_option(proxied: str, monkeyp
     """Its proxy settings are the caller's, as its TLS settings are."""
     transport = wss("ws://127.0.0.1:5678/", session=object())
     assert "proxy" not in _dialled_through(transport, monkeypatch)
+
+
+# -- a redirect is not followed ------------------------------------------------------
+
+
+class Redirecting:
+    """A local server that answers every request with a redirect to another local port."""
+
+    def __init__(self) -> None:
+        self.status = 302
+        #: The path and query of each request it got.
+        self.asked: list[str] = []
+        #: Where it points to: a listener nobody serves, so any contact stays in its queue.
+        self.target = socket.create_server(("127.0.0.1", 0))
+        self.target.settimeout(0.2)
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_: Any) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                outer.asked.append(self.path)
+                self.send_response(outer.status)
+                # The worst case: the new address repeats the query, and the key.
+                self.send_header("Location", outer.location + self.path)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.worker = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        self.worker.start()
+
+    @property
+    def location(self) -> str:
+        return f"http://127.0.0.1:{self.target.getsockname()[1]}"
+
+    @property
+    def endpoint(self) -> str:
+        return f"ws://127.0.0.1:{self.server.server_port}/"
+
+    def contacted(self) -> bool:
+        """Whether anything connected to the address the redirect names."""
+        try:
+            connection, _ = self.target.accept()
+        except TimeoutError:
+            return False
+        connection.close()
+        return True
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.worker.join(1)
+        self.target.close()
+
+
+@pytest.fixture
+def redirecting() -> Iterator[Redirecting]:
+    server = Redirecting()
+    yield server
+    server.close()
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_a_redirect_of_the_websocket_request_is_not_followed(
+    status: int, redirecting: Redirecting, tmp_path: Any
+) -> None:
+    redirecting.status = status
+    transport = wss(redirecting.endpoint, noise_state_dir=str(tmp_path))
+
+    async def exercise() -> list[ThalovantConnectionError]:
+        caught = []
+        for _ in range(2):  # a failed connection like another: it can be tried again
+            with pytest.raises(ThalovantConnectionError, match="answered with a redirect") as refused:
+                await transport.connect()
+            caught.append(refused.value)
+        await transport.aclose()
+        return caught
+
+    for error in asyncio.run(exercise()):
+        assert type(error) is ThalovantConnectionError
+        assert worth_waiting_for(error)
+        # The causes too: they are what a log of the traceback shows.
+        shown = "".join(traceback.format_exception(error))
+        for secret in (ACCESS_KEY, AUTHORIZATION[:16], redirecting.location):
+            assert secret not in shown
+    assert "redirect" in str(transport.connection_info().last_error)
+    # Read, not compared as written: aiohttp may spell the query another way.
+    assert [parse_qs(urlsplit(path).query) for path in redirecting.asked] == [{"authorization": [AUTHORIZATION]}] * 2
+    assert not redirecting.contacted()
+
+
+def test_a_session_of_the_callers_can_refuse_redirects_as_the_docs_say(
+    redirecting: Redirecting, tmp_path: Any
+) -> None:
+    """The SDK adds nothing to it; this is the trace docs/cleartext-and-tls.md gives."""
+
+    async def no_redirect(session: Any, context: Any, params: Any) -> None:
+        params.response.close()
+        raise aiohttp.ClientError("redirect refused")
+
+    async def exercise() -> None:
+        trace = aiohttp.TraceConfig()
+        trace.on_request_redirect.append(no_redirect)
+        async with aiohttp.ClientSession(trace_configs=[trace]) as session:
+            transport = wss(redirecting.endpoint, noise_state_dir=str(tmp_path), session=session)
+            with pytest.raises(ThalovantConnectionError):
+                await transport.connect()
+            assert session.trace_configs == [trace]
+            assert not session.closed
+
+    asyncio.run(exercise())
+    assert len(redirecting.asked) == 1
+    assert not redirecting.contacted()
+
+
+def test_https_polling_asks_for_no_redirect_on_any_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[dict[str, Any]] = []
+
+    class Session:
+        def request(self, method: str, url: str, **options: Any) -> None:
+            asked.append(options)
+            raise OSError("stopped before a socket")
+
+    async def exercise(transport: AsyncHiveMindHTTPTransport) -> None:
+        with pytest.raises(ThalovantConnectionError, match="HTTP request failed"):
+            await transport._new_carrier().request("/connect", method="POST")
+
+    for options in ({}, {"session": object()}):
+        transport = AsyncHiveMindHTTPTransport(hub("wss://hub.example.test/"), useragent=USERAGENT, **options)
+        monkeypatch.setattr(transport, "_http_session", Session)
+        asyncio.run(exercise(transport))
+    assert [options["allow_redirects"] for options in asked] == [False, False]
 
 
 # -- a certificate nobody checks ----------------------------------------------------
