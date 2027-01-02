@@ -1,5 +1,24 @@
 # Maintenance Report
 
+## 2027-01-02: a session the caller passes in follows no redirect either
+
+Why: 0.14.12 refuses a redirect of the WebSocket request on the SDK's own session only. An `aiohttp.ClientSession` the caller passed in followed it, with the access key in the URL, and the docs told the caller how to stop that. The owner asked for the SDK to do it.
+
+Changed: `src/thalovant/_hive.py`. `_WSSCarrier._dial` opens the socket on a caller's session through `_open_websocket`, which runs aiohttp's `ClientSession._ws_connect` on a stand-in (`_RedirectsOff`) that adds `allow_redirects=False` to the request; a 3xx answer to the upgrade is the same "answered with a redirect" error on either session. Tests: `tests/test_redirects_on_a_callers_session.py` (38), one renamed in `tests/test_cleartext_and_tls.py`. Docs: `docs/cleartext-and-tls.md` (the "stop it yourself" trace is gone), CHANGELOG, AUDIT, FAQ, QUICK_FACTS, SUGGESTIONS. The parity reference moves to `8fffb9096b07`.
+
+Not changed: the SDK's own session (its trace), HTTPS polling and the API clients, which already asked for no redirect on every request and are only tested here with a caller's session. The caller's session object is not touched. No version bump: the release workflow makes it.
+
+Caveats:
+
+- The refusal uses `ClientSession._ws_connect`, which aiohttp does not document. It was run on aiohttp 3.11.0 and 3.14.5 only.
+- An object that is not an `aiohttp.ClientSession` is used through its own `ws_connect`.
+- The eight consumers have not recorded the new reference digest, so a release stops at its parity gate until they do.
+- `docs.thalovant.com` was not updated.
+
+Verification: `python -m pytest` on a cluster test pod, Python 3.13.18 with aiohttp 3.14.5, two workers: 2284 passed, 1 skipped. With aiohttp 3.11.0, six files (`test_redirects_on_a_callers_session.py`, `test_cleartext_and_tls.py`, `test_control_security.py`, `test_wss_end_to_end.py`, `test_sdk_parity_contract.py`, `test_dependency_floor.py`): 243 passed, 1 skipped. `ruff check src tests scripts`, `mypy` (strict) and `scripts/check-sdk-parity.py` pass there. **Not run: Python 3.10 to 3.12 and 3.14, the build and `twine check`, the parity check against the eight consumers, and GitHub Actions (switched off).**
+
+Transparency Report: AI model Claude Fable 5.2 (Claude Code). Actions: wrote the fix, its tests and this entry; read the seven other SDKs for the same gap. Oversight: written at the owner's request, reviewed through the pull request.
+
 ## 2027-01-01: a redirect of the WebSocket request is not followed
 
 Why: the URL of that request holds the access key. aiohttp followed a redirect from `wss://` to `http://` or to another host, and no other SDK does.

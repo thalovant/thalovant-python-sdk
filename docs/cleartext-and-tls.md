@@ -5,7 +5,7 @@ Limits first:
 - **A `ws://` hub on your own network stops connecting until you opt in.** `ws://192.168.1.20:5678`, `ws://hub.local` and a container name such as `ws://hub:5678` are all refused. Loopback is the only exception.
 - `allow_cleartext=True` protects nothing. Anyone on the path reads the access key. The conversation itself stays encrypted by the Noise handshake.
 - `self_signed=True` checks nothing. Anyone on the path can pose as the hub and take the access key.
-- **A session you pass in follows redirects over WebSocket, unless you stop it** (below). A redirect that repeats the query hands the key to the new address.
+- **A hub address that answers with a redirect does not connect**, on the SDK's session and on one you pass in. Use the hub's own address.
 
 ## The rule for `ws://`
 
@@ -25,7 +25,7 @@ The WebSocket URL carries the hub access key in its query, so without TLS the ke
 7. Nothing retries it, because only the caller can change the answer. A loop that keeps a link up ends with this error at once, before its rule for a hub that cannot be reached. If another call meets the refusal while the loop waits for its next attempt, the loop says so at once as well.
 8. A question does not wait for the link. `connect()`, `ask()`, `emit()` and the other sends raise the error as it is, at the first try. `doctor()` and the health check give it as the reason.
 9. A `ws://` link to loopback never goes through a proxy named in the environment (`HTTP_PROXY`, `ALL_PROXY`), with or without `NO_PROXY`, because the proxy would receive the key. Other links use the proxy as before, including `ws://` to another host with the opt-in.
-10. A redirect is never followed, for `ws://`, `wss://` and HTTPS polling (the exception is a WebSocket on a session you pass in, below). A hub does not answer with one, and the new address could be another host or have no TLS. The connection fails before anything is sent to the new address, with an ordinary `ThalovantConnectionError`, so it is retried like any other failed connection. Over WebSocket the message says that the address answered with a redirect; it names neither the key nor the new address.
+10. A redirect is never followed, for `ws://`, `wss://` and HTTPS polling, on the SDK's session and on one you pass in. A hub does not answer with one, and the new address could be another host or have no TLS. The connection fails before anything is sent to the new address, with an ordinary `ThalovantConnectionError`, so it is retried like any other failed connection. Over WebSocket the message says that the address answered with a redirect; it names neither the key nor the new address.
 
 ```python
 client = ThalovantClient(identity, protocol="wss", allow_cleartext=True)
@@ -37,19 +37,11 @@ client = ThalovantClient(identity, protocol="wss", allow_cleartext=True)
 
 A `session` you pass to `AsyncThalovantClient` or a transport is yours, its proxy included. One made with `trust_env=True` or with a `proxy` can send a loopback link, and the key, to that proxy.
 
-It also follows redirects over WebSocket: aiohttp has no option for one request, and the SDK does not change your session. To refuse them, make the session with a trace:
+Redirects are refused on it as well, however it was made. The SDK asks for none on each request it sends and does not change your session: your own requests on it follow redirects as before. A trace against redirects that you added for an earlier version is no longer needed.
 
-```python
-async def no_redirect(session, context, params):
-    params.response.close()
-    raise aiohttp.ClientError("redirect refused")
-
-trace = aiohttp.TraceConfig()
-trace.on_request_redirect.append(no_redirect)
-session = aiohttp.ClientSession(trace_configs=[trace])
-```
-
-This stops every redirect on that session, except for requests made with `allow_redirects=False`, which follow none anyway. HTTPS polling refuses redirects on your session too.
+- aiohttp's `ws_connect` takes no such option, so the SDK runs aiohttp's own connect routine (`ClientSession._ws_connect`) with the option added to its request. If an aiohttp release drops that routine, the connection fails before anything is sent. If one stops sending through the session's `request`, the socket is closed and the connection fails, but that request has gone out. Both errors say what happened. Checked on aiohttp 3.11.0 and 3.14.5.
+- An object that is not an `aiohttp.ClientSession` is used through its own `ws_connect`. The SDK cannot say what that one follows.
+- A subclass of `ClientSession` that overrides `ws_connect` is not called through its override: the SDK calls aiohttp's routine. Its `request` is.
 
 HTTPS polling and MQTT have no such option, because they never run without TLS. An `http://` hub and a broker without TLS are refused whatever you pass. A broker written `mqtt://` or `tcp://` is dialled with TLS when its credentials say `tls: true`, and refused otherwise.
 
@@ -73,6 +65,6 @@ client = ThalovantClient(identity, ca_file="/etc/thalovant/home-ca.pem")
 
 Same rule, same wording, same default, same error name where the language allows it. The link-keeping vectors do not change: this refusal is not something a hub said, so `LinkSupervisor` is not asked about it. The option is `allowCleartext` or `AllowCleartext` where the language writes names that way, and the message names it as the language does.
 
-Tests to have: another host refused by default and allowed with the option; `localhost`, `127.0.0.1` and `[::1]` allowed; `wss://` unchanged; neither the key nor the query in the message; nothing dialled; the keep-up loop ends at the first refusal, also when another call met it during a wait; a question asked after the link dropped does not wait for it; an ordinary connection failure is still retried; with `HTTP_PROXY` or `ALL_PROXY` set, `localhost` in any case, `127.0.0.1` and `[::1]` are dialled directly; an upgrade answered with a redirect fails, the new address is never contacted, and the message holds neither the key nor that address.
+Tests to have: another host refused by default and allowed with the option; `localhost`, `127.0.0.1` and `[::1]` allowed; `wss://` unchanged; neither the key nor the query in the message; nothing dialled; the keep-up loop ends at the first refusal, also when another call met it during a wait; a question asked after the link dropped does not wait for it; an ordinary connection failure is still retried; with `HTTP_PROXY` or `ALL_PROXY` set, `localhost` in any case, `127.0.0.1` and `[::1]` are dialled directly; an upgrade answered with a redirect fails, the new address is never contacted, and the message holds neither the key nor that address; the same with an HTTP client the caller supplied and left at its defaults, where the language lets the SDK decide (redirect to another host, to `http://` and to the same host).
 
-Python: `src/thalovant/_cleartext.py` (`is_loopback_host`, `check_cleartext`), `AsyncHiveMindWSSTransport._endpoint`, `AsyncHiveMindTransport._ssl` and `_refusing_redirects` (`src/thalovant/_hive.py`), `AsyncHubSession._keep_up` and `HubSession.warm` (`src/thalovant/session.py`); `tests/test_cleartext_and_tls.py`.
+Python: `src/thalovant/_cleartext.py` (`is_loopback_host`, `check_cleartext`), `AsyncHiveMindWSSTransport._endpoint`, `AsyncHiveMindTransport._ssl`, `_refusing_redirects` and `_open_websocket` (`src/thalovant/_hive.py`), `AsyncHubSession._keep_up` and `HubSession.warm` (`src/thalovant/session.py`); `tests/test_cleartext_and_tls.py`, `tests/test_redirects_on_a_callers_session.py`.

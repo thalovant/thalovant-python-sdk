@@ -27,7 +27,7 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from typing import TYPE_CHECKING
@@ -299,26 +299,98 @@ class _RedirectedError(ThalovantConnectionError):
     """The hub's address answered the WebSocket request with a redirect, which was not followed."""
 
 
+class _RedirectsNotRefusedError(ThalovantConnectionError):
+    """aiohttp gave the SDK no way to refuse a redirect on the caller's session, so it was not used."""
+
+
 def _refusing_redirects() -> aiohttp.TraceConfig:
     """For a session of the SDK's: a redirect it would follow raises :class:`_RedirectedError`.
 
     The URL of the WebSocket request holds the access key, and a redirect that
     repeats it can lead off TLS or to another host. ``ws_connect`` has no
     option to refuse one. aiohttp announces a redirect before it reads where
-    it leads, so nothing is looked up or sent there.
+    it leads, so nothing is looked up or sent there. A session of the
+    caller's is given no trace: see :func:`_open_websocket`.
     """
     trace: aiohttp.TraceConfig = _aio().TraceConfig()
 
     async def refuse(_session: Any, _context: Any, redirect: Any) -> None:
         """Drop the answer's connection and stop the request."""
         redirect.response.close()
-        # Without the address it names: that can repeat the access key.
-        raise _RedirectedError(
-            "the address answered with a redirect, which is not followed. Use the hub's own address."
-        )
+        raise _RedirectedError(_REDIRECT_REFUSED)
 
     trace.on_request_redirect.append(refuse)
     return trace
+
+
+#: What a refused redirect says. Without the address it names: that can repeat the access key.
+_REDIRECT_REFUSED = "the address answered with a redirect, which is not followed. Use the hub's own address."
+
+
+class _RedirectsOff:
+    """Stands in for a session of the caller's while aiohttp opens a WebSocket on it.
+
+    ``ClientSession.ws_connect`` has no option to refuse a redirect: it sends
+    its one request through the session's ``request``, which follows them.
+    aiohttp's connect routine is therefore run on this object in the
+    session's place. It answers every attribute from the session and adds
+    ``allow_redirects=False`` to that request. The session is not changed,
+    and what it was made with -- connector, proxy, headers, cookies, traces --
+    applies as before.
+    """
+
+    def __init__(self, session: aiohttp.ClientSession) -> None:
+        self._session = session
+        #: Whether aiohttp sent its request through this object.
+        self.asked = False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._session, name)
+
+    def request(self, method: str, url: Any, **options: Any) -> Any:
+        """The session's ``request``, with redirects off."""
+        options["allow_redirects"] = False
+        self.asked = True
+        return self._session.request(method, url, **options)
+
+    def _request(self, method: str, url: Any, **options: Any) -> Any:
+        """The same for the routine ``request`` wraps, should aiohttp call that one."""
+        options["allow_redirects"] = False
+        self.asked = True
+        return self._session._request(method, url, **options)
+
+
+async def _open_websocket(session: Any, url: str, **options: Any) -> aiohttp.ClientWebSocketResponse:
+    """``session.ws_connect(url, **options)`` that follows no redirect, whoever made the session.
+
+    A session of the caller's gets no trace of the SDK's, so the refusal is
+    asked for on the request itself (:class:`_RedirectsOff`). A redirect then
+    comes back as the answer to the upgrade, which aiohttp raises as a
+    ``WSServerHandshakeError`` with its status; nothing is looked up or sent
+    at the address it names.
+    """
+    base = _aio().ClientSession
+    if not isinstance(session, base):
+        # Not aiohttp's: how it sends is its own.
+        return cast("aiohttp.ClientWebSocketResponse", await session.ws_connect(url, **options))
+    connect = getattr(base, "_ws_connect", None)
+    if connect is None:
+        # Before anything is sent: the key is in the URL.
+        raise _RedirectsNotRefusedError(
+            "this version of aiohttp cannot refuse a redirect on a session you pass in. "
+            "Let the SDK make the session, or report this."
+        )
+    stand_in = _RedirectsOff(session)
+    ws = cast("aiohttp.ClientWebSocketResponse", await connect(stand_in, url, **options))
+    if not stand_in.asked:
+        # aiohttp reached the network some other way, so nothing refused a redirect.
+        with contextlib.suppress(Exception):
+            await ws.close()
+        raise _RedirectsNotRefusedError(
+            "this version of aiohttp opened the WebSocket without the SDK's refusal of redirects. "
+            "Let the SDK make the session, or report this."
+        )
+    return ws
 
 
 class AsyncHiveMindTransport:
@@ -1388,7 +1460,7 @@ class _WSSCarrier:
             # one; never for a ws:// link to this computer.
             options["proxy"] = _aiohttp.proxy_for(url)
         try:
-            connecting: Any = transport._http_session().ws_connect(
+            connecting: Any = self._dial(
                 url,
                 **options,
                 heartbeat=transport.heartbeat,
@@ -1408,11 +1480,24 @@ class _WSSCarrier:
                 raise ThalovantHubRefusedError(
                     f"The hub refused this connection's credentials (HTTP {err.status})."
                 ) from None
+            if 300 <= err.status < 400:
+                # A session of the caller's, where the request itself refuses
+                # the redirect; a session of the SDK's raises from its trace.
+                raise _RedirectedError(_REDIRECT_REFUSED) from None
             raise ThalovantConnectionError(
                 f"The hub refused the WebSocket upgrade (HTTP {err.status})."
             ) from None
         except (_aio().ClientError, OSError) as err:
             raise ThalovantConnectionError(f"Could not reach the hub ({type(err).__name__}).") from None
+
+    def _dial(self, url: str, **options: Any) -> Any:
+        """The WebSocket being opened. Neither kind of session follows a redirect."""
+        transport = self._transport
+        session = transport._http_session()
+        if transport._external_session is None:
+            # The SDK's own: its trace refuses a redirect.
+            return session.ws_connect(url, **options)
+        return _open_websocket(session, url, **options)
 
     async def receive(self, timeout: float | None, *, handshake: bool) -> str | bytes | None:
         ws = self._ws
@@ -1525,7 +1610,7 @@ class AsyncHiveMindWSSTransport(AsyncHiveMindTransport):
             return ThalovantHubRefusedError("HiveMind WSS connect failed: the hub refused the credentials.")
         if isinstance(error, ThalovantHubKeyChangedError):
             return ThalovantHubKeyChangedError("HiveMind WSS connect failed: the hub's Noise key is not the one pinned.")
-        if isinstance(error, _RedirectedError):
+        if isinstance(error, (_RedirectedError, _RedirectsNotRefusedError)):
             return ThalovantConnectionError(f"HiveMind WSS connect failed: {error}")
         return ThalovantConnectionError("HiveMind WSS connect failed.")
 
