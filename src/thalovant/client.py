@@ -41,6 +41,8 @@ from typing import (
 )
 from urllib.parse import urlparse
 
+from thalovant._cleartext import is_cleartext_refusal
+
 from ._link import BINARY as _BINARY
 from ._link import BUS as _BUS
 from ._link import HIVE as _HIVE
@@ -160,6 +162,8 @@ def _transport_for_protocol(
     self_signed: bool = False,
     session: Any = None,
     session_id: str | None = None,
+    allow_cleartext: bool = False,
+    ca_file: str | None = None,
 ) -> Transport:
     kwargs: dict[str, Any] = {
         "useragent": useragent,
@@ -170,6 +174,9 @@ def _transport_for_protocol(
     }
     if session_id is not None:
         kwargs["session_id"] = session_id
+    # Only when asked for, so a transport class that predates them is built as before.
+    if ca_file is not None:
+        kwargs["ca_file"] = ca_file
     if protocol == "https":
         return HiveMindHTTPTransport(identity, self_signed=self_signed, session=session, **kwargs)
     if protocol == "wss":
@@ -178,6 +185,8 @@ def _transport_for_protocol(
             raise ThalovantUnsupportedProtocolError(
                 "WSS is enabled, but the identity does not include a WSS endpoint."
             )
+        if allow_cleartext:
+            kwargs["allow_cleartext"] = True
         return HiveMindWSSTransport(identity, self_signed=self_signed, session=session, **kwargs)
     if protocol == "mqtt":
         if identity.mqtt is None:
@@ -374,6 +383,13 @@ class AsyncThalovantClient:
     Every coroutine runs on the loop that awaits it and never blocks it. A
     caller may hand in its own ``aiohttp.ClientSession`` as ``session``; it is
     used as given and never closed.
+
+    A ``ws://`` hub link is refused unless its host is loopback (``localhost``,
+    ``127.0.0.0/8``, ``::1``) or ``allow_cleartext=True``: the access key is in
+    the URL. ``ca_file`` (a PEM bundle) checks the hub's certificate against a
+    private CA; ``self_signed=True`` checks nothing, is warned about on every
+    connection, and is the last resort. ``docs/cleartext-and-tls.md`` has the
+    rule in full.
     """
 
     #: How many concurrent conversations one client remembers. A satellite
@@ -402,13 +418,20 @@ class AsyncThalovantClient:
         self_signed: bool = False,
         session: Any = None,
         hub_session_id: str | None = None,
+        allow_cleartext: bool = False,
+        ca_file: str | None = None,
     ) -> None:
         if hub_session_id is not None and transport is not None:
             raise ValueError("Give hub_session_id to the transport you build, not to the client.")
+        if transport is not None and (allow_cleartext or ca_file is not None):
+            # Dropped in silence, allow_cleartext would leave a refusal that
+            # tells the caller to pass what they passed, and ca_file a hub
+            # checked against the wrong authorities.
+            raise ValueError("Give allow_cleartext and ca_file to the transport you build, not to the client.")
         self._identity = identity
         self.useragent = useragent
-        # Certificate checking is on unless the caller turns it off for a
-        # development hub.
+        # Certificate checking is on unless the caller turns it off; ca_file
+        # keeps it on for a hub whose certificate a private CA signed.
         self.self_signed = self_signed
         if any(
             not math.isfinite(value) or value < 0
@@ -431,6 +454,8 @@ class AsyncThalovantClient:
             self_signed=self_signed,
             session=session,
             session_id=hub_session_id,
+            allow_cleartext=allow_cleartext,
+            ca_file=ca_file,
         )
         self._link: _NativeLink | _SyncLink = _link_for(self._transport)
         self._connected = False
@@ -1973,6 +1998,11 @@ class AsyncThalovantClient:
                     _unsent(exc, wait)
                 raise
             except ThalovantConnectionError as exc:
+                if is_cleartext_refusal(exc):
+                    # Said as it is, with what to do about it: nothing was
+                    # dialled, and a second try would be refused the same way.
+                    _unsent(exc, wait)
+                    raise
                 last_error = exc
                 # Once any of it may be with the hub, it is never sent again.
                 if published.is_set() and not isinstance(exc, _NotSentError):
@@ -2494,6 +2524,8 @@ class AsyncThalovantClient:
             try:
                 await self.connect()
             except (ConnectionAbortedError, RuntimeError, ThalovantConnectionError) as exc:
+                if is_cleartext_refusal(exc):
+                    raise  # nothing was dialled; see _ask_reserved
                 last_error = exc
                 if attempt + 1 >= attempts:
                     break
@@ -2781,6 +2813,8 @@ class ThalovantClient:
         noise_state_dir: str | None = None,
         self_signed: bool = False,
         hub_session_id: str | None = None,
+        allow_cleartext: bool = False,
+        ca_file: str | None = None,
     ) -> None:
         core = AsyncThalovantClient(
             identity,
@@ -2797,6 +2831,8 @@ class ThalovantClient:
             noise_state_dir=noise_state_dir,
             self_signed=self_signed,
             hub_session_id=hub_session_id,
+            allow_cleartext=allow_cleartext,
+            ca_file=ca_file,
         )
         runner = _LoopThread("thalovant-client")
         callbacks = _CallbackThread("thalovant-handlers")

@@ -78,6 +78,16 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--host", help="Override identity default_master, e.g. https://hub.example.com.")
     parser.add_argument("--port", type=int, help="Override identity default_port.")
     parser.add_argument("--json", action="store_true", help="Print JSON output.")
+    parser.add_argument(
+        "--allow-cleartext",
+        action="store_true",
+        help="Allow a ws:// hub that is not on this computer. The access key then travels unencrypted.",
+    )
+    parser.add_argument(
+        "--ca-file",
+        metavar="PEM",
+        help="Check the hub's certificate against the CA certificates in this PEM file.",
+    )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -215,7 +225,13 @@ def _client_from_args(args: argparse.Namespace) -> ThalovantClient:
         identity = replace(identity, default_master=args.host.rstrip("/"))
     if args.port is not None:
         identity = replace(identity, default_port=args.port)
-    return ThalovantClient(identity)
+    # Only what was asked for, so the client's own defaults stay the defaults.
+    options: dict[str, Any] = {}
+    if getattr(args, "allow_cleartext", False):
+        options["allow_cleartext"] = True
+    if getattr(args, "ca_file", None):
+        options["ca_file"] = args.ca_file
+    return ThalovantClient(identity, **options)
 
 
 def _cmd_health(client: ThalovantClient, args: argparse.Namespace) -> int:

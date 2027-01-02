@@ -41,10 +41,11 @@ Malformed stored pins raise `ThalovantConnectionError`; restore the verified
 state instead of deleting it to retry. From 0.5.6, an expired HTTPS Noise
 handshake raises `ThalovantTimeoutError` after cleaning up the failed connection.
 
-HTTPS and WSS verify server certificates by default. Configure a trusted CA for
-private certificates; HTTPS also honors Requests' `REQUESTS_CA_BUNDLE`. For an
-explicit development-only exception, construct a transport with
-`self_signed=True` and pass it as the client's `transport`. This opt-in disables
-certificate verification and should not be used for public hubs.
+A `ws://` hub is refused unless it is on this computer, or you pass
+`allow_cleartext=True`: the access key is in the URL. HTTPS, WSS and MQTT check
+the server's certificate by default. For a hub with a private CA, pass
+`ca_file="/path/to/ca.pem"`; `REQUESTS_CA_BUNDLE` also works for HTTPS and WSS.
+`self_signed=True` checks nothing, logs a warning at each connection and is the
+last resort. The rule in full: [Cleartext links and certificates](../cleartext-and-tls.md).
 
 ::: thalovant.protocols

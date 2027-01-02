@@ -9,6 +9,8 @@
 | Entry points | console script `thalovant` (`thalovant.cli:main`); import `thalovant` |
 | Data plane | `ThalovantClient`, `AsyncThalovantClient`, `ThalovantAgent`, `AsyncHubSession` |
 | Sleep, new network | `AsyncHubSession.run()` looks every 2 s, and replaces its link after a new network or a sleep of more than 20 s, once the calls under way have ended |
+| `ws://` hub | refused with `ThalovantConnectionError` unless the host is `localhost`, in `127.0.0.0/8` or `::1`, or `allow_cleartext=True` (`--allow-cleartext`); `src/thalovant/_cleartext.py`, `docs/cleartext-and-tls.md` |
+| Certificates | checked by default; `ca_file=<PEM>` (`--ca-file`) for a private CA on WSS, HTTPS and MQTT; `self_signed=True` checks nothing and warns on `thalovant.transport` at each connection |
 | Control plane | `ThalovantControlPlane`, `AsyncThalovantControlPlane` (`src/thalovant/control.py`) |
 | Errors | `ThalovantAPIError` (`status_code`, `code`, `detail` (else `message`), `problem`, `fields`, `retry_after_seconds`), `ThalovantPlanError`, `ThalovantAuthError` (`src/thalovant/errors.py`) |
 | Intercom errors | no `input` or `ctx` member at any depth of `problem` (`_drop_echoes`, `src/thalovant/control.py`) |

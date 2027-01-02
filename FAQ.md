@@ -1,5 +1,8 @@
 # FAQ: thalovant (Python SDK)
 
+**Why is my `ws://` hub refused?**
+Because the access key is in the WebSocket URL, and `ws://` sends it unencrypted. Only a hub on this computer (`localhost`, `127.0.0.0/8`, `::1`) is exempt; a hub on your own network is not. Use `wss://`. If the hub has its own certificate, pass `ca_file="/path/to/ca.pem"`. If you trust the network and accept that the key can be read on it, pass `allow_cleartext=True` (`--allow-cleartext` on the command line). The rule: `docs/cleartext-and-tls.md`. Code: `src/thalovant/_cleartext.py`; tests: `tests/test_cleartext_and_tls.py`.
+
 **`thalovant emit` printed `sent`. Did the hub act on it?**
 Not necessarily. `sent` (and `emit()`, `send_utterance()`, `reply()`, `send_action()`, `send_code()`, `propagate()`, `escalate()`, `broadcast()` returning) means the message was written to the link and the hub holds the session: it accepted this client's key and password. It does not mean a skill handled the message, or that the hub's policy let this connection publish that type; a hub drops or denies those without closing. A refusal that arrives more than 750 ms after the handshake is not seen either. Over MQTT, and with a `transport=` of your own, there is no close to read, so `sent` means only "written". Use `ask()` when the answer matters. Implemented in `AsyncThalovantClient._publish` (`src/thalovant/client.py`) and `AsyncHiveMindTransport.settle` (`src/thalovant/_hive.py`); tested in `tests/test_sent_means_the_hub_has_it.py`. One exception: if you call `close()` while the call is still waiting, it returns at once without the hub's confirmation.
 

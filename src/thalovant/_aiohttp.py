@@ -7,6 +7,9 @@ it is used as given and never closed. When the SDK makes its own:
   stops verifying: ``REQUESTS_CA_BUNDLE``, ``CURL_CA_BUNDLE`` and
   ``SSL_CERT_FILE`` first, then certifi's bundle when certifi is installed,
   then the system store.
+- **A private CA** for one hub connection is ``ca_file``
+  (:func:`ca_file_context`), on the SDK's session or the caller's: it needs
+  no environment variable and leaves every other connection alone.
 - **Resolution** goes through ``socket.getaddrinfo`` on a worker thread with
   no DNS cache, so ``thalovant.session.preferred_origin`` -- a scoped override
   of that function -- still decides where a hub is dialled.
@@ -22,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:  # pragma: no cover - typing only
     import aiohttp
 
-__all__ = ["client_ssl", "new_session", "proxy_for"]
+__all__ = ["ca_file_context", "client_ssl", "new_session", "proxy_for"]
 
 
 @lru_cache(maxsize=4)
@@ -56,6 +59,18 @@ def client_ssl(*, self_signed: bool = False) -> ssl.SSLContext | bool:
         None,
     )
     return _verified_context(bundle)
+
+
+def ca_file_context(ca_file: str) -> ssl.SSLContext:
+    """A context that trusts only the CA certificates in *ca_file*, a PEM bundle.
+
+    For a hub whose certificate a private CA signed: the chain and the host
+    name are checked as usual, against that file alone, not the public
+    authorities. Reads the file, so call it off the event loop. A file that
+    is missing or holds no certificate raises ``OSError`` (``ssl.SSLError``
+    is one); nothing falls back to another trust store.
+    """
+    return ssl.create_default_context(cafile=ca_file)
 
 
 def new_session(**kwargs: Any) -> aiohttp.ClientSession:

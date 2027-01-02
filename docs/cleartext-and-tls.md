@@ -1,0 +1,58 @@
+# Hub links without TLS, and certificates
+
+Limits first:
+
+- **A `ws://` hub on your own network stops connecting until you opt in.** `ws://192.168.1.20:5678`, `ws://hub.local` and a container name such as `ws://hub:5678` are all refused. Loopback is the only exception.
+- `allow_cleartext=True` protects nothing. Anyone on the path reads the access key. The conversation itself stays encrypted by the Noise handshake.
+- `self_signed=True` checks nothing. Anyone on the path can pose as the hub and take the access key.
+- The rule looks at the link you configured. A hub or a proxy that answers the WebSocket request with a redirect to `http://` is still followed (see `AUDIT.md`).
+
+## The rule for `ws://`
+
+The WebSocket URL carries the hub access key in its query, so without TLS the key travels in the clear.
+
+1. `wss://` is always allowed. Nothing changes for it.
+2. `ws://` is allowed when the host in the URL is loopback: `localhost` in any case, an IPv4 address in `127.0.0.0/8`, or `::1`.
+3. Any other `ws://` link is refused, unless the caller passed `allow_cleartext=True`. The default is `False`.
+4. The host is read as written. No name is looked up, so a name that points at `127.0.0.1` is not loopback. Neither are `localhost.`, `a.localhost`, `0.0.0.0`, `127.1` or `::ffff:127.0.0.1`.
+5. The refusal comes before the key is added to the URL and before anything is dialled.
+6. It is a `ThalovantConnectionError`. It names the host, never the key, the query, the port, the path or a `user:password@`:
+
+```text
+Refusing ws:// to hub.example.com: the access key would travel unencrypted. Use wss://, or pass allow_cleartext=True if you trust this network.
+```
+
+`connect()`, `ask()`, `emit()` and the other sends all raise it as it is, at the first try.
+
+```python
+client = ThalovantClient(identity, protocol="wss", allow_cleartext=True)
+```
+
+`AsyncThalovantClient`, `HiveMindWSSTransport` and `AsyncHubSession.for_identity` take the same argument. On the command line it is `--allow-cleartext`. If you build the transport yourself, give it to the transport: a client given both raises `ValueError`.
+
+**`AsyncHubSession.run()` does not stop on this refusal.** It tries again every 10 to 120 seconds and says why only at DEBUG on `thalovant.session`. Call `connect()` once before `run()`: it raises. `HubSession` keeps trying in the background too, and raises at the first call.
+
+HTTPS polling and MQTT have no such option, because they never run without TLS. An `http://` hub and a broker without TLS are refused whatever you pass. A broker written `mqtt://` or `tcp://` is dialled with TLS when its credentials say `tls: true`, and refused otherwise.
+
+## A hub with its own certificate
+
+Give the SDK the certificate of the authority that signed it, or the hub's own certificate if it is self-signed:
+
+```python
+client = ThalovantClient(identity, ca_file="/etc/thalovant/home-ca.pem")
+```
+
+- The file is a PEM bundle. For this connection it replaces the public authorities. The host name is still checked, so the certificate must name the host you dial.
+- It works over WebSocket, HTTPS polling and MQTT, and as `--ca-file` on the command line.
+- It is read again at each connection. A file that is missing or holds no certificate is an error; nothing else is trusted in its place.
+- From Python 3.13, certificates are checked more strictly. A CA made by an old script can be refused there and accepted by an older Python. Make a new one.
+
+`self_signed=True` is the last resort: no verification at all. Each connection made with it logs one warning on `thalovant.transport`. It cannot be combined with `ca_file`, and MQTT ignores it: a broker's certificate is always checked.
+
+## For the other SDKs
+
+Same rule, same wording, same default. The option is `allowCleartext` or `AllowCleartext` where the language writes names that way, and the message names it as the language does.
+
+Tests to have: another host refused by default and allowed with the option; `localhost`, `127.0.0.1` and `[::1]` allowed; `wss://` unchanged; neither the key nor the query in the message; nothing dialled.
+
+Python: `src/thalovant/_cleartext.py` (`is_loopback_host`, `check_cleartext`), `AsyncHiveMindWSSTransport._endpoint` and `AsyncHiveMindTransport._ssl` (`src/thalovant/_hive.py`); `tests/test_cleartext_and_tls.py`.

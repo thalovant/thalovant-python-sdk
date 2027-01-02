@@ -30,6 +30,13 @@ You can override host or port without editing the identity file:
 thalovant --identity _identity.json --host https://hub.example.com --port 443 health
 ```
 
+Two options go before the command, like `--identity`:
+
+- `--ca-file ca.pem` checks the hub's certificate against your own CA.
+- `--allow-cleartext` allows a `ws://` hub that is not on this computer. The
+  access key then travels unencrypted. See
+  [Cleartext links and certificates](cleartext-and-tls.md).
+
 ## Commands
 
 ### `doctor`

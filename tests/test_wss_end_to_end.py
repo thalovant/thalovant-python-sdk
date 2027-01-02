@@ -361,7 +361,11 @@ def test_the_preferred_origin_override_decides_where_the_hub_is_dialled(hub, tmp
         identity,
         data_plane_endpoints=HubDataPlaneEndpoints(wss=f"ws://hub.thalovant.invalid:{hub.hub.port}/"),
     )
-    client = ThalovantClient(named, noise_state_dir=str(tmp_path / "noise"), reply_settle_seconds=0.05)
+    # ws:// to a name that is not this computer's: allowed on purpose. The
+    # name is what is judged, not the address it is dialled at.
+    client = ThalovantClient(
+        named, noise_state_dir=str(tmp_path / "noise"), reply_settle_seconds=0.05, allow_cleartext=True
+    )
     try:
         with pytest.raises(ThalovantConnectionError):
             client.connect(timeout=3)
@@ -369,5 +373,29 @@ def test_the_preferred_origin_override_decides_where_the_hub_is_dialled(hub, tmp
         with preferred_origin("hub.thalovant.invalid", "127.0.0.1"):
             client.connect(timeout=5)
         assert client.ask("via the LAN", timeout=5).text == "You said via the LAN"
+    finally:
+        client.close()
+
+
+def test_ws_to_another_name_is_refused_before_the_hub_sees_the_key(hub, tmp_path):
+    """Even when that name would be dialled at 127.0.0.1: the URL's host decides, not where it leads."""
+    from dataclasses import replace
+
+    from thalovant.protocols import HubDataPlaneEndpoints
+
+    named = replace(
+        hub.hub.identity(hub.hub.register()),
+        data_plane_endpoints=HubDataPlaneEndpoints(wss=f"ws://hub.thalovant.invalid:{hub.hub.port}/"),
+    )
+    client = ThalovantClient(named, noise_state_dir=str(tmp_path / "noise"), reply_settle_seconds=0.05)
+    try:
+        with preferred_origin("hub.thalovant.invalid", "127.0.0.1"):
+            with pytest.raises(ThalovantConnectionError) as refused:
+                client.connect(timeout=5)
+        assert str(refused.value) == (
+            "Refusing ws:// to hub.thalovant.invalid: the access key would travel unencrypted. "
+            "Use wss://, or pass allow_cleartext=True if you trust this network."
+        )
+        assert hub.hub.attempts == 0
     finally:
         client.close()

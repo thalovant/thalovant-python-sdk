@@ -18,9 +18,15 @@ Constructors:
 Options: `useragent`, `connect_timeout`, `handshake_timeout`, `send_timeout`,
 `reply_settle_seconds`, `empty_reply_wait_seconds`, `auto_reconnect`,
 `reconnect_attempts`, `protocol`, `transport`, `noise_state_dir`,
-`hub_session_id` (see below), and
-`self_signed` (default `False`: HTTPS and WSS certificates are checked; set it
-only for a development hub).
+`hub_session_id` (see below), and three for the security of the link, explained
+in [Cleartext links and certificates](cleartext-and-tls.md):
+
+- `allow_cleartext` (default `False`): allow a `ws://` hub that is not on this
+  computer. The access key then travels unencrypted.
+- `ca_file` (default `None`): a PEM bundle to check the hub's certificate against,
+  for a private CA.
+- `self_signed` (default `False`): no certificate check at all, with a warning at
+  each connection. Last resort.
 
 #### A lasting hub session id
 

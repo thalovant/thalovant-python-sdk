@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import logging
 import queue
 import ssl
 import threading
@@ -240,6 +241,49 @@ def test_python_tls_is_verified_by_default():
     assert HiveMindHTTPTransport(identity(), useragent="test").self_signed is False
     assert HiveMindWSSTransport(identity(), useragent="test").self_signed is False
     assert HiveMindWSSTransport(identity(), useragent="test", self_signed=True).self_signed is True
+
+
+def test_ca_file_trusts_a_private_ca_with_nothing_in_the_environment(http_peer, tmp_path, monkeypatch):
+    peer, endpoint = http_peer
+    monkeypatch.delenv("REQUESTS_CA_BUNDLE")
+    transport = HiveMindHTTPTransport(identity(endpoint), useragent="conformance", noise_state_dir=str(tmp_path / "client"),
+        handshake_poll_interval=0.01, ca_file=str(tmp_path / "cert.pem"))
+    try:
+        transport.connect()
+        assert transport.healthcheck().ok
+        assert transport._ssl().verify_mode is ssl.CERT_REQUIRED and transport._ssl().check_hostname
+    finally: transport.disconnect()
+
+
+def test_ca_file_is_the_only_authority_for_that_connection(http_peer, tmp_path):
+    # The environment still names the peer's own certificate; ca_file names
+    # another authority, and the connection is checked against that alone.
+    import certifi
+    peer, endpoint = http_peer
+    transport = HiveMindHTTPTransport(identity(endpoint), useragent="conformance", noise_state_dir=str(tmp_path / "client"),
+        handshake_timeout=2, ca_file=certifi.where())
+    with pytest.raises(ThalovantConnectionError): transport.connect()
+    assert not transport.healthcheck().connected
+    assert not peer.admitted
+
+
+def test_self_signed_connects_unchecked_and_warns_on_each_connection(http_peer, tmp_path, monkeypatch, caplog):
+    peer, endpoint = http_peer
+    monkeypatch.delenv("REQUESTS_CA_BUNDLE")
+    transport = HiveMindHTTPTransport(identity(endpoint), useragent="conformance", noise_state_dir=str(tmp_path / "client"),
+        handshake_poll_interval=0.01, self_signed=True)
+    def warnings():
+        return [r.getMessage() for r in caplog.records if r.name == "thalovant.transport" and r.levelno == logging.WARNING
+                and "certificate checks are off" in r.getMessage()]
+    try:
+        with caplog.at_level(logging.WARNING, logger="thalovant.transport"):
+            for connection in (1, 2):
+                transport.connect()
+                assert transport.healthcheck().ok
+                assert len(warnings()) == connection
+                transport.disconnect()
+        assert all("localhost" in text and "self_signed=True" in text and "synthetic-access" not in text for text in warnings())
+    finally: transport.disconnect()
 
 
 class PublishResult:

@@ -19,6 +19,8 @@ import time
 from contextvars import ContextVar
 from typing import Any, Callable, TypeVar
 
+from thalovant._cleartext import is_cleartext_refusal
+
 from .errors import (
     ThalovantConnectionError,
     ThalovantHubKeyChangedError,
@@ -41,10 +43,13 @@ def worth_waiting_for(error: BaseException) -> bool:
     """Whether *error* is a link that may come back.
 
     A hub that refused the credentials, or that answered with another key,
-    will say the same thing in six seconds.
+    will say the same thing in six seconds. So will this SDK about a
+    ``ws://`` link it refuses to dial.
     """
-    return isinstance(error, ThalovantConnectionError) and not isinstance(
-        error, (ThalovantHubRefusedError, ThalovantHubKeyChangedError)
+    return (
+        isinstance(error, ThalovantConnectionError)
+        and not isinstance(error, (ThalovantHubRefusedError, ThalovantHubKeyChangedError))
+        and not is_cleartext_refusal(error)
     )
 
 

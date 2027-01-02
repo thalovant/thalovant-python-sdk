@@ -1,0 +1,480 @@
+"""A hub link without TLS is refused, and a certificate nobody checks is said out loud.
+
+The WebSocket URL carries the access key in its query, so ``ws://`` beyond
+this computer hands it to anyone on the path. The rule, which every SDK
+mirrors (``docs/cleartext-and-tls.md``): ``ws://`` only to ``localhost``,
+``127.0.0.0/8`` or ``::1``, or with ``allow_cleartext=True``. Nothing here
+opens a socket: the refusal comes before the first one.
+
+The two tests that need a real TLS peer -- ``self_signed=True`` warning on a
+connection, ``ca_file`` trusting a private CA -- are in
+``test_noise_transports.py``; a ``ws://`` hub under another name, refused and
+then allowed, is in ``test_wss_end_to_end.py``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import threading
+from types import SimpleNamespace
+from typing import Any
+from urllib.parse import urlencode
+
+import pytest
+from test_client import FakeTransport
+from test_noise_lifecycle import Broker, Channel
+
+import thalovant.cli as cli
+from thalovant import _aiohttp
+from thalovant import (
+    AsyncThalovantClient,
+    HubDataPlaneEndpoints,
+    HubProtocolSettings,
+    MqttBrokerCredentials,
+    ThalovantClient,
+    ThalovantConnectionError,
+    ThalovantIdentity,
+)
+from thalovant._cleartext import check_cleartext, cleartext_refusal, is_cleartext_refusal, is_loopback_host
+from thalovant._hive import AsyncHiveMindHTTPTransport, AsyncHiveMindWSSTransport
+from thalovant._question import worth_waiting_for
+from thalovant.errors import ThalovantHubRefusedError
+from thalovant.transport import HiveMindHTTPTransport, HiveMindMQTTTransport, HiveMindWSSTransport
+
+# Made up for these tests; not a credential of anything.
+ACCESS_KEY = "cle-synthetique-7f3a91"
+USERAGENT = "satellite-de-Zoé-Bérubé"
+AUTHORIZATION = base64.b64encode(f"{USERAGENT}:{ACCESS_KEY}".encode("utf-8")).decode("ascii")
+#: The query a dialled URL ends with: the key, as the hub reads it.
+QUERY = urlencode([("authorization", AUTHORIZATION)])
+
+REFUSAL = (
+    "Refusing ws:// to {host}: the access key would travel unencrypted. "
+    "Use wss://, or pass allow_cleartext=True if you trust this network."
+)
+
+
+def hub(endpoint: str) -> ThalovantIdentity:
+    """An identity whose WebSocket endpoint is *endpoint*."""
+    return ThalovantIdentity(
+        access_key=ACCESS_KEY,
+        password="mot-de-passe-synthetique",
+        site_id="cuisine",
+        default_master="https://hub.example.test",
+        default_port=443,
+        data_plane_endpoints=HubDataPlaneEndpoints(wss=endpoint),
+        protocols=HubProtocolSettings(wss=True, http=False),
+    )
+
+
+def wss(endpoint: str, **options: Any) -> AsyncHiveMindWSSTransport:
+    """The asyncio WebSocket transport for *endpoint*; building it opens nothing."""
+    return AsyncHiveMindWSSTransport(hub(endpoint), useragent=USERAGENT, **options)
+
+
+# -- what counts as this computer ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["localhost", "LOCALHOST", "Localhost", "127.0.0.1", "127.0.0.2", "127.255.255.254", "::1", "[::1]",
+     "0:0:0:0:0:0:0:1"],
+)
+def test_loopback_is_localhost_127_slash_8_and_ipv6_one(host: str) -> None:
+    assert is_loopback_host(host)
+
+
+@pytest.mark.parametrize(
+    "host",
+    [None, "", "hub.example.test", "localhost.example.test", "a.localhost", "localhost.", "127.0.0.1.example.test",
+     "0.0.0.0", "128.0.0.1", "126.255.255.255", "192.168.1.20", "10.0.0.7", "127.1", "2130706433",
+     "::", "::2", "fe80::1", "2001:db8::7", "::ffff:127.0.0.1", "::1%lo"],
+)
+def test_nothing_else_is_loopback(host: str | None) -> None:
+    assert not is_loopback_host(host)
+
+
+# -- ws:// beyond this computer -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "shown"),
+    [
+        ("ws://hub.example.test:5678/public", "hub.example.test"),
+        ("ws://192.168.1.20:5678/", "192.168.1.20"),
+        ("ws://[2001:db8::7]:5678/", "[2001:db8::7]"),
+        ("ws://localhost.example.test/", "localhost.example.test"),
+        ("ws://0.0.0.0:5678/", "0.0.0.0"),
+        ("ws://[::ffff:127.0.0.1]:5678/", "[::ffff:127.0.0.1]"),
+    ],
+)
+def test_ws_to_a_public_host_is_refused_by_default(endpoint: str, shown: str) -> None:
+    transport = wss(endpoint)
+    with pytest.raises(ThalovantConnectionError) as refused:
+        asyncio.run(transport.connect())
+    assert str(refused.value) == REFUSAL.format(host=shown)
+    # Nothing was started, and the URL that carries the key cannot be built.
+    assert transport.connection_info().phase != "connecting"
+    assert not transport.is_connected()
+    with pytest.raises(ThalovantConnectionError, match="Refusing ws://"):
+        transport._authorized_wss_url()
+
+
+def test_the_synchronous_transport_refuses_the_same_way() -> None:
+    transport = HiveMindWSSTransport(hub("ws://hub.example.test:5678/"), useragent=USERAGENT)
+    assert transport.allow_cleartext is False
+    with pytest.raises(ThalovantConnectionError) as refused:
+        transport.connect()
+    assert str(refused.value) == REFUSAL.format(host="hub.example.test")
+
+
+def test_the_client_refuses_and_says_why() -> None:
+    client = ThalovantClient(hub("ws://hub.example.test:5678/"), protocol="wss", useragent=USERAGENT)
+    try:
+        with pytest.raises(ThalovantConnectionError) as refused:
+            client.connect(timeout=5)
+        assert str(refused.value) == REFUSAL.format(host="hub.example.test")
+    finally:
+        client.close()
+
+
+def test_the_refusal_holds_neither_the_key_nor_the_query_nor_the_userinfo() -> None:
+    endpoint = "ws://berube:mot-secret-9@hub.example.test:5678/public/salon?room=cuisine&authorization=ancienne"
+    transport = wss(endpoint)
+    with pytest.raises(ThalovantConnectionError) as refused:
+        asyncio.run(transport.connect())
+    message = str(refused.value)
+    assert message == REFUSAL.format(host="hub.example.test")
+    for secret in (ACCESS_KEY, AUTHORIZATION, QUERY, USERAGENT, "authorization", "ancienne", "room=cuisine", "?",
+                   "berube", "mot-secret-9", "@", "5678", "/public"):
+        assert secret not in message
+    # Nor does anything the refusal is chained to, or what the transport keeps of it.
+    assert refused.value.__cause__ is None
+    assert ACCESS_KEY not in repr(refused.value) and AUTHORIZATION not in repr(refused.value)
+    assert transport.last_error() is None
+
+
+def test_a_refusal_is_built_from_the_scheme_and_the_host_alone() -> None:
+    assert str(cleartext_refusal("ws", "hub.example.test")) == REFUSAL.format(host="hub.example.test")
+    assert str(cleartext_refusal("ws", "2001:db8::7")) == REFUSAL.format(host="[2001:db8::7]")
+    assert str(cleartext_refusal("ws", None)) == REFUSAL.format(host="a URL with no host")
+    with pytest.raises(ThalovantConnectionError):
+        check_cleartext("ws", "hub.example.test")
+    check_cleartext("ws", "hub.example.test", allow_cleartext=True)
+    check_cleartext("ws", "127.0.0.1")
+
+
+@pytest.mark.parametrize("call", ["ask", "emit"])
+def test_a_call_that_connects_by_itself_says_why_too(call: str) -> None:
+    """Without a ``connect()`` first, the reason is not buried under "transport failed"."""
+    client = ThalovantClient(hub("ws://hub.example.test:5678/"), protocol="wss", useragent=USERAGENT)
+    try:
+        with pytest.raises(ThalovantConnectionError) as refused:
+            if call == "ask":
+                client.ask("quelle heure est-il", timeout=5)
+            else:
+                client.emit("speak", {"utterance": "bonjour"})
+        assert str(refused.value) == REFUSAL.format(host="hub.example.test")
+    finally:
+        client.close()
+
+
+def test_a_question_does_not_wait_for_a_link_that_is_refused_here() -> None:
+    refusal = cleartext_refusal("ws", "hub.example.test")
+    assert is_cleartext_refusal(refusal) and not worth_waiting_for(refusal)
+    dropped = ThalovantConnectionError("the link dropped")
+    assert worth_waiting_for(dropped) and not is_cleartext_refusal(dropped)
+
+
+# -- the opt-in -----------------------------------------------------------------------
+
+
+def test_ws_to_a_public_host_is_allowed_with_allow_cleartext() -> None:
+    transport = wss("ws://hub.example.test:5678/public", allow_cleartext=True)
+    transport._preflight()
+    assert transport._authorized_wss_url() == f"ws://hub.example.test:5678/public?{QUERY}"
+    assert transport._pin_id() == "ws://hub.example.test:5678"
+    assert HiveMindWSSTransport(
+        hub("ws://hub.example.test:5678/"), useragent=USERAGENT, allow_cleartext=True
+    ).allow_cleartext is True
+
+
+def test_the_clients_hand_allow_cleartext_and_ca_file_to_the_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    created: list[dict[str, Any]] = []
+
+    class Recorded(FakeTransport):
+        def __init__(self, identity: ThalovantIdentity, **kwargs: Any) -> None:
+            super().__init__()
+            created.append(kwargs)
+
+    monkeypatch.setattr("thalovant.client.HiveMindWSSTransport", Recorded)
+    ThalovantClient(hub("ws://hub.example.test/"), protocol="wss")
+    # Not given, not passed: a transport class that predates the options is built as before.
+    assert "allow_cleartext" not in created[-1] and "ca_file" not in created[-1]
+    ThalovantClient(hub("ws://hub.example.test/"), protocol="wss", allow_cleartext=True, ca_file="/etc/ca-maison.pem")
+    assert created[-1]["allow_cleartext"] is True and created[-1]["ca_file"] == "/etc/ca-maison.pem"
+    AsyncThalovantClient(hub("ws://hub.example.test/"), protocol="wss", allow_cleartext=True)
+    assert created[-1]["allow_cleartext"] is True and "ca_file" not in created[-1]
+
+
+def test_a_client_given_a_transport_does_not_take_its_options() -> None:
+    transport = HiveMindWSSTransport(hub("wss://hub.example.test/"), useragent=USERAGENT)
+    with pytest.raises(ValueError, match="to the transport you build"):
+        ThalovantClient(hub("wss://hub.example.test/"), transport=transport, allow_cleartext=True)
+    with pytest.raises(ValueError, match="to the transport you build"):
+        ThalovantClient(hub("wss://hub.example.test/"), transport=transport, ca_file="/etc/ca-maison.pem")
+
+
+def test_the_cli_passes_the_two_options_only_when_asked(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    built: list[dict[str, Any]] = []
+
+    class Recorded:
+        def __init__(self, identity: ThalovantIdentity, **options: Any) -> None:
+            built.append(options)
+
+    monkeypatch.setattr(cli, "ThalovantClient", Recorded)
+    path = tmp_path / "_identity.json"
+    path.write_text(
+        json.dumps({
+            "access_key": ACCESS_KEY, "password": "mot-de-passe-synthetique", "site_id": "cuisine",
+            "default_master": "https://hub.example.test", "default_port": 443,
+        }),
+        encoding="utf-8",
+    )
+    path.chmod(0o600)
+    parser = cli._build_parser()
+    cli._client_from_args(parser.parse_args(["--identity", str(path), "health"]))
+    assert built[-1] == {}
+    cli._client_from_args(parser.parse_args(
+        ["--identity", str(path), "--allow-cleartext", "--ca-file", "/etc/ca-maison.pem", "health"]
+    ))
+    assert built[-1] == {"allow_cleartext": True, "ca_file": "/etc/ca-maison.pem"}
+
+
+# -- this computer, and TLS ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    ["ws://localhost:5678/", "ws://LOCALHOST:5678/", "ws://127.0.0.1:5678/", "ws://127.8.9.10:5678/",
+     "ws://[::1]:5678/", "ws://[0:0:0:0:0:0:0:1]:5678/"],
+)
+def test_ws_to_this_computer_is_allowed_by_default(endpoint: str) -> None:
+    transport = wss(endpoint)
+    assert transport.allow_cleartext is False
+    transport._preflight()
+    assert transport._authorized_wss_url() == f"{endpoint}?{QUERY}"
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "pin"),
+    [
+        ("wss://hub.example.test/public", "wss://hub.example.test:443"),
+        ("wss://192.168.1.20:8443/", "wss://192.168.1.20:8443"),
+        ("wss://[2001:db8::7]/", "wss://[2001:db8::7]:443"),
+    ],
+)
+def test_wss_is_unchanged(endpoint: str, pin: str) -> None:
+    transport = wss(endpoint)
+    transport._preflight()
+    assert transport._authorized_wss_url() == f"{endpoint}?{QUERY}"
+    assert transport._pin_id() == pin
+    # The opt-in changes nothing about a TLS link.
+    allowed = wss(endpoint, allow_cleartext=True)
+    assert allowed._authorized_wss_url() == transport._authorized_wss_url()
+    assert allowed._pin_id() == pin
+
+
+def test_https_polling_has_no_cleartext_form_whatever_is_allowed() -> None:
+    identity = ThalovantIdentity(
+        access_key=ACCESS_KEY, password="mot-de-passe-synthetique", site_id="cuisine",
+        default_master="http://hub.example.test", default_port=5679,
+    )
+    transport = AsyncHiveMindHTTPTransport(identity, useragent=USERAGENT, allow_cleartext=True)
+    with pytest.raises(ThalovantConnectionError, match="Refusing to use the HTTP transport over http://"):
+        asyncio.run(transport.connect())
+    with pytest.raises(TypeError):
+        HiveMindHTTPTransport(identity, useragent=USERAGENT, allow_cleartext=True)
+
+
+def test_an_mqtt_broker_without_tls_is_refused_and_nothing_opts_out() -> None:
+    """The broker password has no cleartext path: ``mqtt://`` and ``tcp://`` are dialled only with TLS."""
+    for endpoint in ("mqtt://broker.example.test:1883", "tcp://broker.example.test:1883"):
+        identity = ThalovantIdentity(
+            access_key=ACCESS_KEY, password="mot-de-passe-synthetique", site_id="cuisine",
+            default_master="https://hub.example.test", default_port=443,
+            mqtt=MqttBrokerCredentials(
+                endpoint=endpoint, username="zoe", password="mot-du-courtier", topic_prefix="hivemind/cuisine",
+                tls=False,
+            ),
+        )
+        transport = HiveMindMQTTTransport(identity, useragent=USERAGENT, allow_cleartext=True)
+        with pytest.raises(ThalovantConnectionError, match="requires a broker connection with TLS"):
+            transport.connect()
+
+
+# -- a certificate nobody checks ----------------------------------------------------
+
+
+def _unverified_warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [
+        record for record in caplog.records
+        if record.name == "thalovant.transport" and record.levelno == logging.WARNING
+        and "certificate checks are off" in record.getMessage()
+    ]
+
+
+def test_self_signed_turns_the_check_off_and_the_default_keeps_it_on() -> None:
+    assert wss("wss://hub.example.test/", self_signed=True)._ssl() is False
+    assert wss("wss://hub.example.test/").self_signed is False
+    assert wss("wss://hub.example.test/", session=object())._ssl() is True
+
+
+def test_the_warning_names_the_host_and_nothing_secret(caplog: pytest.LogCaptureFixture) -> None:
+    transport = wss("wss://berube:mot-secret-9@hub.example.test/public?room=cuisine", self_signed=True)
+    with caplog.at_level(logging.WARNING, logger="thalovant.transport"):
+        transport._warn_unverified()
+    warnings = _unverified_warnings(caplog)
+    assert len(warnings) == 1
+    text = warnings[0].getMessage()
+    assert "hub.example.test" in text and "self_signed=True" in text and "ca_file" in text
+    for secret in (ACCESS_KEY, AUTHORIZATION, QUERY, "berube", "mot-secret-9", "room=cuisine"):
+        assert secret not in text
+
+
+def test_no_warning_when_the_certificate_is_checked_or_there_is_none(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger="thalovant.transport"):
+        wss("wss://hub.example.test/")._warn_unverified()
+        wss("wss://hub.example.test/", ca_file="/etc/ca-maison.pem")._warn_unverified()
+        # ws:// to this computer has no certificate to leave unchecked.
+        wss("ws://127.0.0.1:5678/", self_signed=True)._warn_unverified()
+    assert _unverified_warnings(caplog) == []
+
+
+def test_self_signed_warns_once_for_each_connection(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``connect()`` warns once: the XX attempt that follows a refused KK is the same connection."""
+    transport = wss("wss://hub.example.test/", self_signed=True)
+    attempts: list[int] = []
+
+    async def refused_then_stopped(old: Any, generation: int) -> None:
+        attempts.append(generation)
+        transport._connecting = False
+        if len(attempts) == 1:
+            transport._protocol = SimpleNamespace(kk_failed=True)
+            raise ThalovantHubRefusedError("refused on KK")
+        raise ThalovantConnectionError("stopped before a socket")
+
+    monkeypatch.setattr(transport, "_attempt", refused_then_stopped)
+    with caplog.at_level(logging.WARNING, logger="thalovant.transport"):
+        with pytest.raises(ThalovantConnectionError, match="stopped before a socket"):
+            asyncio.run(transport.connect())
+    assert len(attempts) == 2
+    assert len(_unverified_warnings(caplog)) == 1
+    # The next connection warns again.
+    with caplog.at_level(logging.WARNING, logger="thalovant.transport"):
+        with pytest.raises(ThalovantConnectionError, match="stopped before a socket"):
+            asyncio.run(transport.connect())
+    assert len(_unverified_warnings(caplog)) == 2
+
+
+# -- a private CA ---------------------------------------------------------------------
+
+
+def test_ca_file_and_self_signed_do_not_go_together() -> None:
+    with pytest.raises(ValueError, match="ca_file or self_signed=True, not both"):
+        wss("wss://hub.example.test/", ca_file="/etc/ca-maison.pem", self_signed=True)
+    with pytest.raises(ValueError, match="ca_file or self_signed=True, not both"):
+        HiveMindHTTPTransport(
+            hub("wss://hub.example.test/"), useragent=USERAGENT, ca_file="/etc/ca-maison.pem", self_signed=True
+        )
+
+
+def test_a_ca_file_that_cannot_be_read_is_an_error_not_another_trust_store(tmp_path: Any) -> None:
+    missing = str(tmp_path / "absente.pem")
+    transport = wss("wss://hub.example.test/", ca_file=missing)
+    with pytest.raises(ThalovantConnectionError, match="Could not load ca_file") as failed:
+        transport._ssl()
+    assert "absente.pem" in str(failed.value) and "FileNotFoundError" in str(failed.value)
+    empty = tmp_path / "vide.pem"
+    empty.write_text("", encoding="utf-8")
+    with pytest.raises(ThalovantConnectionError, match="Could not load ca_file"):
+        wss("wss://hub.example.test/", ca_file=str(empty))._ssl()
+    # On a caller's own session too: ca_file decides, the session's settings do not.
+    with pytest.raises(ThalovantConnectionError, match="Could not load ca_file"):
+        wss("wss://hub.example.test/", ca_file=missing, session=object())._ssl()
+
+
+def test_trust_files_are_read_off_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both of them: the SDK's own session is made with the public bundle, whatever ``ca_file`` says."""
+    read: list[tuple[str, int]] = []
+
+    def public(**_: Any) -> bool:
+        read.append(("public", threading.get_ident()))
+        return True
+
+    def private(ca_file: str) -> object:
+        read.append((ca_file, threading.get_ident()))
+        return object()
+
+    class Stopped:
+        is_socket = True
+
+        async def open(self, timeout: float) -> None:
+            raise OSError("stopped before a socket")
+
+    monkeypatch.setattr(_aiohttp, "client_ssl", public)
+    monkeypatch.setattr(_aiohttp, "ca_file_context", private)
+    transport = wss("wss://hub.example.test/", ca_file="/etc/ca-maison.pem")
+    transport._protocol = SimpleNamespace(ready=False)
+    transport._connecting = True
+    with pytest.raises(OSError, match="stopped before a socket"):
+        asyncio.run(transport._handshake(Stopped(), transport._generation))
+    assert [name for name, _ in read] == ["public", "/etc/ca-maison.pem"]
+    assert threading.get_ident() not in {thread for _, thread in read}
+
+
+def test_mqtt_checks_the_broker_against_the_ca_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The broker connection is told the CA file; without one it is set up exactly as before."""
+    from thalovant import _noise_runtime
+
+    identity = ThalovantIdentity(
+        access_key=ACCESS_KEY, password="mot-de-passe-synthetique", site_id="cuisine",
+        default_master="https://hub.example.test", default_port=443,
+        mqtt=MqttBrokerCredentials(
+            endpoint="mqtts://broker.example.test:8883", username="zoe", password="mot-du-courtier",
+            topic_prefix="hivemind/cuisine",
+        ),
+    )
+    tls: list[dict[str, Any]] = []
+
+    class Recording(Broker):
+        def username_pw_set(self, *args: Any) -> None: pass
+        def tls_set(self, **options: Any) -> None: tls.append(options)
+        def will_set(self, *args: Any, **kwargs: Any) -> None: pass
+        def connect(self, *args: Any, **kwargs: Any) -> None: raise OSError("synthetic dial failure")
+
+    class Unreadable(Recording):
+        def tls_set(self, **options: Any) -> None: raise FileNotFoundError(options["ca_certs"])
+
+    monkeypatch.setattr(_noise_runtime, "NoiseChannel", Channel)
+
+    def connect(broker: type, **options: Any) -> HiveMindMQTTTransport:
+        module = SimpleNamespace(Client=broker, CallbackAPIVersion=SimpleNamespace(VERSION2=2))
+        transport = HiveMindMQTTTransport(identity, useragent=USERAGENT, send_timeout=0.05, **options)
+        monkeypatch.setattr(transport, "_load_mqtt_module", lambda: module)
+        return transport
+
+    with pytest.raises(OSError, match="synthetic dial failure"):
+        connect(Recording).connect()
+    assert tls[-1] == {}
+    with pytest.raises(OSError, match="synthetic dial failure"):
+        connect(Recording, ca_file="/etc/ca-maison.pem").connect()
+    assert tls[-1] == {"ca_certs": "/etc/ca-maison.pem"}
+    with pytest.raises(ThalovantConnectionError, match="Could not load ca_file") as failed:
+        connect(Unreadable, ca_file="/etc/absente.pem").connect()
+    assert "absente.pem" in str(failed.value)

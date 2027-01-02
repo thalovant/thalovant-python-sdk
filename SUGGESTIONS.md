@@ -1,5 +1,17 @@
 # Suggestions: thalovant (Python SDK)
 
+## End `run()` on a `ws://` link the SDK refuses
+
+- **Problem:** `AsyncHubSession.run()` treats the refusal as a hub that cannot be reached and tries for ever, with the reason at DEBUG only (`AsyncHubSession._keep_up`, `src/thalovant/session.py`). Only the caller can change the answer.
+- **Proposal:** raise it from `run()` at once, as for a changed hub key. `is_cleartext_refusal()` (`src/thalovant/_cleartext.py`) already tells it apart. As a new `LinkSupervisor` outcome it also needs a case in `contracts/conformance/link-keeping-vectors.json`, so all SDKs should do it together.
+- **Impact:** low effort here, one vector for every SDK. A misconfigured device says why instead of staying silent.
+
+## Refuse redirects on the WebSocket link
+
+- **Problem:** aiohttp's `ws_connect` follows a redirect from `wss://` to `http://` (`AUDIT.md`, 2027-01-01).
+- **Proposal:** on the SDK's own session, a `TraceConfig` whose `on_request_redirect` raises. A session the caller gives cannot be covered that way.
+- **Impact:** low effort. A hub behind a redirecting proxy stops connecting, so it needs a changelog line.
+
 ## `connect()` and `ask()` on a link the hub is about to refuse
 
 - **Problem:** after an XX handshake `connect()` returns before the hub has judged the client's key (`AsyncHiveMindTransport._attempt`, `src/thalovant/_hive.py`). Sends, `healthcheck()` and `doctor()` wait for the verdict; plain `connect()` does not, and `ask()` on a refused WebSocket link fails with "HiveMind transport stopped: ... closed (1008)" instead of `ThalovantClientKeyRejectedError`.

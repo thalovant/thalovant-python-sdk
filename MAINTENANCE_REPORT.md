@@ -1,5 +1,19 @@
 # Maintenance Report
 
+## 2027-01-01: `ws://` beyond this computer is refused; a private CA can be trusted
+
+Why: the WebSocket URL carries the hub access key, and `ws://` was accepted for any host, so anyone on the path could read it. `self_signed=True` switched certificate checks off without a word, and was the only option in the code for a hub with its own CA (security review of 2027-01-01).
+
+Changed: `src/thalovant/_cleartext.py` (new: the rule and its message), `_hive.py`, `_aiohttp.py`, `_question.py`, `client.py`, `transport.py`, `cli.py`. New keyword arguments `allow_cleartext=False` and `ca_file=None`, and `--allow-cleartext` and `--ca-file`. `self_signed=True` logs one warning for each connection. `contracts/sdk-parity.json`: the reference moves, so every consumer has to record it. Docs: `docs/cleartext-and-tls.md` (the rule for all SDKs), API reference, protocols, CLI, README, FAQ, QUICK_FACTS, CHANGELOG, AUDIT, SUGGESTIONS.
+
+Caveats: a hub reached over `ws://` on a local network stops connecting until the caller opts in or moves to `wss://`. Two points stay open, both in `AUDIT.md`: redirects, and `AsyncHubSession.run()` retrying the refusal.
+
+Not changed: `wss://`, HTTPS polling and MQTT without the new options. MQTT already refused a broker without TLS.
+
+Verification: every changed Python file parses, and `scripts/check-sdk-parity.py` accepts the reference. **Not run: the test suite, `ruff`, `mypy`, the package build and the docs build.** Nothing was tried against a real hub. The new tests have never run; run the whole suite before merging.
+
+Transparency Report: AI models Claude Fable 5.2 and Claude Opus 5.6 (Claude Code). Actions: wrote the change, its tests and these entries. Oversight: written at the owner's request, reviewed through the pull request.
+
 ## 2027-01-01: the job that can publish installs nothing
 
 Why: the publish job installed the test dependencies (packages of OpenVoiceOS and HiveMind, open version ranges) and ran the tests while holding the PyPI identity and a write token. Those projects' credentials were taken on 2026-12-31; one bad release of theirs could have published `thalovant` under our name (security review of 2027-01-01, finding 2).
