@@ -574,6 +574,52 @@ def test_ca_file_and_self_signed_do_not_go_together() -> None:
         )
 
 
+@pytest.mark.parametrize("blank", ["", " ", "\t\n"])
+def test_an_empty_ca_file_is_refused_before_any_trust_store_is_read(
+    blank: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Any
+) -> None:
+    """``ssl`` reads an empty path as "the system's authorities", which is not what was asked for."""
+    def never(*_: Any, **__: Any) -> None:
+        raise AssertionError("a TLS context was created")
+
+    monkeypatch.setattr(_aiohttp.ssl, "create_default_context", never)
+    identity = ThalovantIdentity(
+        access_key=ACCESS_KEY, password="mot-de-passe-synthetique", site_id="cuisine",
+        default_master="https://hub.example.test", default_port=443,
+        data_plane_endpoints=HubDataPlaneEndpoints(wss="wss://hub.example.test/"),
+        protocols=HubProtocolSettings(wss=True, http=True, mqtt=True),
+        mqtt=MqttBrokerCredentials(
+            endpoint="mqtts://broker.example.test:8883", username="zoe", password="mot-du-courtier",
+            topic_prefix="hivemind/cuisine",
+        ),
+    )
+    for transport in (
+        HiveMindWSSTransport, HiveMindHTTPTransport, HiveMindMQTTTransport,
+        AsyncHiveMindWSSTransport, AsyncHiveMindHTTPTransport,
+    ):
+        with pytest.raises(ValueError, match="ca_file is empty"):
+            transport(identity, useragent=USERAGENT, ca_file=blank)
+    for client in (ThalovantClient, AsyncThalovantClient):
+        for protocol in ("wss", "https", "mqtt"):
+            with pytest.raises(ValueError, match="ca_file is empty"):
+                client(identity, protocol=protocol, ca_file=blank)
+    # Nor when it is emptied later, or asked for directly.
+    with pytest.raises(ValueError, match="ca_file is empty"):
+        _aiohttp.ca_file_context(blank)
+
+    path = tmp_path / "_identity.json"
+    path.write_text(
+        json.dumps({
+            "access_key": ACCESS_KEY, "password": "mot-de-passe-synthetique", "site_id": "cuisine",
+            "default_master": "https://hub.example.test", "default_port": 443,
+        }),
+        encoding="utf-8",
+    )
+    path.chmod(0o600)
+    assert cli.main(["--identity", str(path), "--ca-file", blank, "health"]) == 1
+    assert "ca_file is empty" in capsys.readouterr().err
+
+
 def test_a_ca_file_that_cannot_be_read_is_an_error_not_another_trust_store(tmp_path: Any) -> None:
     missing = str(tmp_path / "absente.pem")
     transport = wss("wss://hub.example.test/", ca_file=missing)

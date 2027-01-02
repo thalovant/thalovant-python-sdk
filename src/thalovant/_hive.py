@@ -330,6 +330,7 @@ class AsyncHiveMindTransport:
         ca_file: str | None = None,
         **_: Any,
     ) -> None:
+        ca_file = _aiohttp.checked_ca_file(ca_file)
         if self_signed and ca_file is not None:
             raise ValueError(
                 "Give ca_file or self_signed=True, not both: ca_file checks the hub's certificate "
@@ -346,7 +347,7 @@ class AsyncHiveMindTransport:
         self.allow_cleartext = bool(allow_cleartext)
         #: A PEM bundle of CA certificates to check the hub's certificate
         #: against, instead of the public authorities.
-        self.ca_file = None if ca_file is None else os.fspath(ca_file)
+        self.ca_file = ca_file
         self._ca_context: ssl.SSLContext | None = None
         self._external_session = session
         self._own_session: aiohttp.ClientSession | None = None

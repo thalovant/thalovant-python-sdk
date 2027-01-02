@@ -46,6 +46,7 @@ client = ThalovantClient(identity, ca_file="/etc/thalovant/home-ca.pem")
 - The file is a PEM bundle. For this connection it replaces the public authorities. The host name is still checked, so the certificate must name the host you dial.
 - It works over WebSocket, HTTPS polling and MQTT, and as `--ca-file` on the command line.
 - It is read again at each connection. A file that is missing or holds no certificate is an error; nothing else is trusted in its place.
+- An empty or blank `ca_file`, for example from an empty environment variable, raises `ValueError` when the client is made. It is never read as "use the public authorities". Leave the option out for that.
 - From Python 3.13, certificates are checked more strictly. A CA made by an old script can be refused there and accepted by an older Python. Make a new one.
 
 `self_signed=True` is the last resort: no verification at all. Each connection made with it logs one warning on `thalovant.transport`. It cannot be combined with `ca_file`, and MQTT ignores it: a broker's certificate is always checked.

@@ -229,7 +229,7 @@ def _client_from_args(args: argparse.Namespace) -> ThalovantClient:
     options: dict[str, Any] = {}
     if getattr(args, "allow_cleartext", False):
         options["allow_cleartext"] = True
-    if getattr(args, "ca_file", None):
+    if getattr(args, "ca_file", None) is not None:  # an empty one is refused, not ignored
         options["ca_file"] = args.ca_file
     return ThalovantClient(identity, **options)
 

@@ -1,5 +1,15 @@
 # Maintenance Report
 
+## 2027-01-01: an empty `ca_file` is refused
+
+Why: `ca_file=""`, for example from an empty environment variable, loaded the system's authorities without a word, though the option promises that only the given one is trusted (review of pull request 144).
+
+Changed: `checked_ca_file` in `src/thalovant/_aiohttp.py` raises `ValueError` for an empty or blank value when a client or a transport is made. `--ca-file ""` was ignored and is now refused too (`src/thalovant/cli.py`). `docs/cleartext-and-tls.md` and the parity reference follow. Test: `test_an_empty_ca_file_is_refused_before_any_trust_store_is_read`.
+
+Verification: the changed Python files parse, and `scripts/check-sdk-parity.py` accepts the reference. **Not run: the test suite, `ruff`, `mypy` and the builds**, by whoever wrote this; the checks of the pull request are the first run.
+
+Transparency Report: AI model Claude Opus 5.6 (Claude Code). Actions: wrote the fix, its test and this entry. Oversight: written at the owner's request, reviewed through the pull request.
+
 ## 2027-01-01: a refused `ws://` link ends the session loops
 
 Why: `AsyncHubSession.run()` and the background dials of `HubSession` retried the refusal for ever, though only the caller can change it. The .NET, Swift and Node SDKs already stop, and Python is the reference.

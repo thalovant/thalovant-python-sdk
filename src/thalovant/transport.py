@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import queue
 import re
 import threading
@@ -27,6 +26,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Coroutine, NamedTuple, Protocol, TypeVar, cast
 from urllib.parse import urlparse
+
+from thalovant import _aiohttp
 
 from ._hive import (
     AsyncHiveMindHTTPTransport,
@@ -595,7 +596,7 @@ class HiveMindMQTTTransport(_ConnectionLifecycle):
     ) -> None:
         self.identity = identity
         #: A PEM bundle of CA certificates to check the broker's certificate against.
-        self.ca_file = None if ca_file is None else os.fspath(ca_file)
+        self.ca_file = _aiohttp.checked_ca_file(ca_file)
         self.useragent = useragent
         self.connect_timeout = connect_timeout
         self.handshake_timeout = handshake_timeout
