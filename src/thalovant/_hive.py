@@ -446,7 +446,7 @@ class AsyncHiveMindTransport:
         if self._external_session is not None:
             return self._external_session
         if self._own_session is None or self._own_session.closed:
-            self._own_session = _aiohttp.new_session(cookie_jar=_aio().DummyCookieJar())
+            self._own_session = _aiohttp.new_session(tls=self._ssl(), cookie_jar=_aio().DummyCookieJar())
         return self._own_session
 
     async def aclose(self) -> None:
@@ -957,14 +957,14 @@ class AsyncHiveMindTransport:
         protocol = self._protocol
         assert protocol is not None
         loop = asyncio.get_running_loop()
-        if self._external_session is None and not self.self_signed:
-            # Loading the CA bundle reads files: do it once, off the loop. The
-            # SDK's own session is made with it, whatever ca_file says.
-            await loop.run_in_executor(None, _aiohttp.client_ssl)
         if self.ca_file is not None:
             # Read again for each connection, so a replaced file is picked up.
+            # It replaces the default authorities, so those are not loaded.
             self._ca_context = await loop.run_in_executor(None, _load_ca_file, self.ca_file)
             self._check(generation)
+        elif self._external_session is None and not self.self_signed:
+            # Loading the CA bundle reads files: do it once, off the loop.
+            await loop.run_in_executor(None, _aiohttp.client_ssl)
         await carrier.open(self.connect_timeout)
         self._check(generation)
         self._mark_transport_open(socket=carrier.is_socket)

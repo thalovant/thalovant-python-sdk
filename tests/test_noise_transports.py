@@ -267,6 +267,21 @@ def test_ca_file_is_the_only_authority_for_that_connection(http_peer, tmp_path):
     assert not peer.admitted
 
 
+@pytest.mark.parametrize("own_trust", ["ca_file", "self_signed"])
+def test_a_broken_default_store_does_not_stop_a_link_that_does_not_use_it(http_peer, tmp_path, monkeypatch, own_trust):
+    peer, endpoint = http_peer
+    broken = tmp_path / "broken.pem"
+    broken.write_text("", encoding="utf-8")
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(broken))
+    options = {"ca_file": str(tmp_path / "cert.pem")} if own_trust == "ca_file" else {"self_signed": True}
+    transport = HiveMindHTTPTransport(identity(endpoint), useragent="conformance", noise_state_dir=str(tmp_path / "client"),
+        handshake_poll_interval=0.01, **options)
+    try:
+        transport.connect()
+        assert transport.healthcheck().ok
+    finally: transport.disconnect()
+
+
 def test_self_signed_connects_unchecked_and_warns_on_each_connection(http_peer, tmp_path, monkeypatch, caplog):
     peer, endpoint = http_peer
     monkeypatch.delenv("REQUESTS_CA_BUNDLE")

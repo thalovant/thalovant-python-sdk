@@ -1,5 +1,9 @@
 # Maintenance Report
 
+## 2027-01-01: `ca_file` no longer needs the default certificates
+
+With `ca_file` or `self_signed=True`, the SDK's own session still read the default store first, so an empty or broken `REQUESTS_CA_BUNDLE` stopped a link that does not use it; now the SDK loads only the store in use (`src/thalovant/_hive.py`, `_aiohttp.py`; review of pull request 144). Tests added and the parity reference refreshed; **the test suite, `ruff`, `mypy` and the builds were not run** by whoever wrote this. Transparency Report: AI model Claude Opus 5.6 (Claude Code), fix, tests and this entry, at the owner's request, reviewed through the pull request.
+
 ## 2027-01-01: a `ws://` link to this computer never uses a proxy
 
 Why: `ws://` to loopback is allowed because the access key does not leave the machine. With `HTTP_PROXY` or `ALL_PROXY` set and no `NO_PROXY`, it was dialled through the proxy, which received the key in the clear.

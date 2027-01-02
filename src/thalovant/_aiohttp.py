@@ -91,14 +91,18 @@ def ca_file_context(ca_file: str) -> ssl.SSLContext:
     return ssl.create_default_context(cafile=checked_ca_file(ca_file))
 
 
-def new_session(**kwargs: Any) -> aiohttp.ClientSession:
-    """An SDK-owned session. Call from inside the loop that will use it."""
+def new_session(*, tls: ssl.SSLContext | bool | None = None, **kwargs: Any) -> aiohttp.ClientSession:
+    """An SDK-owned session. Call from inside the loop that will use it.
+
+    *tls* is its connector's ``ssl=``. Without it the session trusts
+    :func:`client_ssl`, which is then read here if nothing read it before.
+    """
     import aiohttp
 
     connector = aiohttp.TCPConnector(
         resolver=aiohttp.ThreadedResolver(),
         use_dns_cache=False,
-        ssl=client_ssl(),
+        ssl=client_ssl() if tls is None else tls,
     )
     return aiohttp.ClientSession(connector=connector, **kwargs)
 

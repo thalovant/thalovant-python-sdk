@@ -6,8 +6,9 @@ mirrors (``docs/cleartext-and-tls.md``): ``ws://`` only to ``localhost``,
 ``127.0.0.0/8`` or ``::1``, or with ``allow_cleartext=True``. Nothing here
 dials a hub: the refusal comes before that.
 
-The two tests that need a real TLS peer -- ``self_signed=True`` warning on a
-connection, ``ca_file`` trusting a private CA -- are in
+The tests that need a real TLS peer -- ``self_signed=True`` warning on a
+connection, ``ca_file`` trusting a private CA, either one with a broken default
+store -- are in
 ``test_noise_transports.py``; a ``ws://`` hub under another name, refused and
 then allowed, is in ``test_wss_end_to_end.py``.
 """
@@ -19,6 +20,7 @@ import base64
 import copy
 import json
 import logging
+import ssl
 import threading
 import time
 from types import SimpleNamespace
@@ -704,32 +706,51 @@ def test_a_ca_file_that_cannot_be_read_is_an_error_not_another_trust_store(tmp_p
         wss("wss://hub.example.test/", ca_file=missing, session=object())._ssl()
 
 
-def test_trust_files_are_read_off_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Both of them: the SDK's own session is made with the public bundle, whatever ``ca_file`` says."""
+@pytest.mark.parametrize("carrier", [AsyncHiveMindWSSTransport, AsyncHiveMindHTTPTransport])
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [({}, ["public"]), ({"ca_file": "/etc/ca-maison.pem"}, ["/etc/ca-maison.pem"]), ({"self_signed": True}, [])],
+)
+def test_a_link_reads_only_the_trust_it_uses_and_off_the_loop(
+    carrier: Any, options: dict[str, Any], expected: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The SDK's own session included: with ``ca_file`` a broken default store must not matter."""
     read: list[tuple[str, int]] = []
+    public_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 
-    def public(**_: Any) -> bool:
-        read.append(("public", threading.get_ident()))
-        return True
+    def public(**_: Any) -> ssl.SSLContext:
+        # Kept after the first read, as client_ssl() keeps it.
+        if not any(name == "public" for name, _ in read):
+            read.append(("public", threading.get_ident()))
+        return public_context
 
-    def private(ca_file: str) -> object:
+    def private(ca_file: str) -> ssl.SSLContext:
         read.append((ca_file, threading.get_ident()))
-        return object()
+        return ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+    monkeypatch.setattr(_aiohttp, "client_ssl", public)
+    monkeypatch.setattr(_aiohttp, "ca_file_context", private)
+    transport = carrier(hub("wss://hub.example.test/"), useragent=USERAGENT, **options)
+    transport._protocol = SimpleNamespace(ready=False)
+    transport._connecting = True
 
     class Stopped:
         is_socket = True
 
         async def open(self, timeout: float) -> None:
+            # Where a carrier makes the session it dials with.
+            assert transport._http_session() is transport._own_session
             raise OSError("stopped before a socket")
 
-    monkeypatch.setattr(_aiohttp, "client_ssl", public)
-    monkeypatch.setattr(_aiohttp, "ca_file_context", private)
-    transport = wss("wss://hub.example.test/", ca_file="/etc/ca-maison.pem")
-    transport._protocol = SimpleNamespace(ready=False)
-    transport._connecting = True
-    with pytest.raises(OSError, match="stopped before a socket"):
-        asyncio.run(transport._handshake(Stopped(), transport._generation))
-    assert [name for name, _ in read] == ["public", "/etc/ca-maison.pem"]
+    async def exercise() -> None:
+        try:
+            with pytest.raises(OSError, match="stopped before a socket"):
+                await transport._handshake(Stopped(), transport._generation)
+        finally:
+            await transport._close_owned_session()
+
+    asyncio.run(exercise())
+    assert [name for name, _ in read] == expected
     assert threading.get_ident() not in {thread for _, thread in read}
 
 
