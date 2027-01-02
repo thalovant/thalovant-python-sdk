@@ -91,6 +91,7 @@ nav:
       - The Hive: guides/the-hive.md
       - Chat Apps: guides/chat-apps.md
       - Intercom: guides/intercom.md
+      - Cleartext Links And Certificates: cleartext-and-tls.md
       - CLI: cli.md
       - Deployment: deployment.md
   - API:

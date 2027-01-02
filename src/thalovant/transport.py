@@ -27,6 +27,8 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Coroutine, NamedTuple, Protocol, TypeVar, cast
 from urllib.parse import urlparse
 
+from thalovant import _aiohttp
+
 from ._hive import (
     AsyncHiveMindHTTPTransport,
     AsyncHiveMindTransport,
@@ -230,7 +232,12 @@ def _abandon(runner: _LoopThread, transport: AsyncHiveMindTransport) -> None:
 
 
 class HiveMindHTTPTransport(_SyncHiveTransport):
-    """HiveMind v3 over HTTPS polling, with cookie affinity and Noise."""
+    """HiveMind v3 over HTTPS polling, with cookie affinity and Noise.
+
+    Always ``https://``: there is no cleartext form and no option for one.
+    ``ca_file`` checks the hub's certificate against a private CA;
+    ``self_signed=True`` checks nothing and is the last resort.
+    """
 
     _async_class = AsyncHiveMindHTTPTransport
 
@@ -250,13 +257,14 @@ class HiveMindHTTPTransport(_SyncHiveTransport):
         binarize: bool = False,
         session: Any = None,
         session_id: str | None = None,
+        ca_file: str | None = None,
     ) -> None:
         super().__init__(
             identity, useragent=useragent, connect_timeout=connect_timeout,
             handshake_timeout=handshake_timeout, handshake_poll_interval=handshake_poll_interval,
             handshake_settle_seconds=handshake_settle_seconds, send_timeout=send_timeout,
             self_signed=self_signed, noise_state_dir=noise_state_dir, session=session,
-            session_id=session_id,
+            session_id=session_id, ca_file=ca_file,
         )
 
 
@@ -266,6 +274,11 @@ class HiveMindWSSTransport(_SyncHiveTransport):
     ``compress``, ``binarize`` and the handshake polling settings are accepted
     for compatibility; a v3 session negotiates neither, and the WebSocket
     needs no polling.
+
+    ``ws://`` is refused unless the host is loopback (``localhost``,
+    ``127.0.0.0/8``, ``::1``) or ``allow_cleartext=True``: the access key is
+    in the URL. ``ca_file`` checks the hub's certificate against a private
+    CA; ``self_signed=True`` checks nothing and is the last resort.
     """
 
     _async_class = AsyncHiveMindWSSTransport
@@ -286,12 +299,14 @@ class HiveMindWSSTransport(_SyncHiveTransport):
         binarize: bool = False,
         session: Any = None,
         session_id: str | None = None,
+        allow_cleartext: bool = False,
+        ca_file: str | None = None,
     ) -> None:
         super().__init__(
             identity, useragent=useragent, connect_timeout=connect_timeout,
             handshake_timeout=handshake_timeout, send_timeout=send_timeout,
             self_signed=self_signed, noise_state_dir=noise_state_dir, session=session,
-            session_id=session_id,
+            session_id=session_id, allow_cleartext=allow_cleartext, ca_file=ca_file,
         )
 
 
@@ -557,7 +572,14 @@ class MqttTopicSet(NamedTuple):
 
 
 class HiveMindMQTTTransport(_ConnectionLifecycle):
-    """MQTT broker-mediated HiveMind transport following hivemind-mqtt-protocol."""
+    """MQTT broker-mediated HiveMind transport following hivemind-mqtt-protocol.
+
+    The broker connection is always TLS, and its certificate is always
+    checked: a broker without TLS is refused, whatever the scheme says, so
+    the broker password never travels in the clear and there is nothing for
+    ``allow_cleartext`` or ``self_signed`` to change. ``ca_file`` checks the
+    broker's certificate against a private CA instead of the system's.
+    """
 
     def __init__(
         self,
@@ -569,9 +591,12 @@ class HiveMindMQTTTransport(_ConnectionLifecycle):
         send_timeout: float = 8.0,
         noise_state_dir: str | None = None,
         session_id: str | None = None,
+        ca_file: str | None = None,
         **_: Any,
     ) -> None:
         self.identity = identity
+        #: A PEM bundle of CA certificates to check the broker's certificate against.
+        self.ca_file = _aiohttp.checked_ca_file(ca_file)
         self.useragent = useragent
         self.connect_timeout = connect_timeout
         self.handshake_timeout = handshake_timeout
@@ -696,7 +721,17 @@ class HiveMindMQTTTransport(_ConnectionLifecycle):
             client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
                                  client_id=f"thalovant-{uuid.uuid4().hex}", reconnect_on_failure=False)
             client.username_pw_set(self.identity.mqtt.username, self.identity.mqtt.password)
-            client.tls_set()
+            if self.ca_file is None:
+                client.tls_set()
+            else:
+                try:
+                    client.tls_set(ca_certs=self.ca_file)
+                except (OSError, ValueError) as err:
+                    # Not chained: the message already names the file and the kind of failure.
+                    raise ThalovantConnectionError(
+                        f"Could not load ca_file {self.ca_file!r} ({type(err).__name__}): "
+                        "it must be a readable PEM bundle of CA certificates."
+                    ) from None
             client.will_set(self.topics.status, "offline", qos=1, retain=True)
             client.on_connect = self._on_connect
             client.on_subscribe = self._on_subscribe

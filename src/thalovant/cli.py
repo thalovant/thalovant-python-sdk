@@ -16,7 +16,7 @@ from .control import (
     HubSkillOperation,
     ThalovantControlPlane,
 )
-from .errors import ThalovantHubRefusedError
+from .errors import ThalovantCleartextRefusedError, ThalovantHubRefusedError
 from .identity import ThalovantIdentity
 from .models import ThalovantHealth
 
@@ -78,6 +78,16 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--host", help="Override identity default_master, e.g. https://hub.example.com.")
     parser.add_argument("--port", type=int, help="Override identity default_port.")
     parser.add_argument("--json", action="store_true", help="Print JSON output.")
+    parser.add_argument(
+        "--allow-cleartext",
+        action="store_true",
+        help="Allow a ws:// hub that is not on this computer. The access key then travels unencrypted.",
+    )
+    parser.add_argument(
+        "--ca-file",
+        metavar="PEM",
+        help="Check the hub's certificate against the CA certificates in this PEM file.",
+    )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -215,20 +225,28 @@ def _client_from_args(args: argparse.Namespace) -> ThalovantClient:
         identity = replace(identity, default_master=args.host.rstrip("/"))
     if args.port is not None:
         identity = replace(identity, default_port=args.port)
-    return ThalovantClient(identity)
+    # Only what was asked for, so the client's own defaults stay the defaults.
+    options: dict[str, Any] = {}
+    if getattr(args, "allow_cleartext", False):
+        options["allow_cleartext"] = True
+    if getattr(args, "ca_file", None) is not None:  # an empty one is refused, not ignored
+        options["ca_file"] = args.ca_file
+    return ThalovantClient(identity, **options)
 
 
 def _cmd_health(client: ThalovantClient, args: argparse.Namespace) -> int:
-    """Print the link's health; a link the hub refused is ``failed``, with the refusal as the reason.
+    """Print the link's health; a refused link is ``failed``, with the refusal as the reason.
+
+    Refused by the hub, or by this SDK for a ``ws://`` link it will not dial.
 
     With ``--json`` the refusal's class is added as ``error``. The command
     opens the connection itself and waits for the hub's verdict on it; see
     :meth:`ThalovantClient.healthcheck`.
     """
-    refusal: ThalovantHubRefusedError | None = None
+    refusal: ThalovantHubRefusedError | ThalovantCleartextRefusedError | None = None
     try:
         health = client.healthcheck()
-    except ThalovantHubRefusedError as exc:
+    except (ThalovantHubRefusedError, ThalovantCleartextRefusedError) as exc:
         refusal = exc
         health = ThalovantHealth(
             connected=False,

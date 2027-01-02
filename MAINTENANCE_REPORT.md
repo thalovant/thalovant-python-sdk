@@ -1,5 +1,75 @@
 # Maintenance Report
 
+## 2027-01-01: a redirect of the WebSocket request is not followed
+
+Why: the URL of that request holds the access key. aiohttp followed a redirect from `wss://` to `http://` or to another host, and no other SDK does.
+
+Changed: `_refusing_redirects` and the WSS connect error in `src/thalovant/_hive.py`. Docs: `docs/cleartext-and-tls.md`, CHANGELOG (also the other fixes of this day), AUDIT, SUGGESTIONS, and the digest row in QUICK_FACTS. The parity reference follows. Tests: three in `tests/test_cleartext_and_tls.py`.
+
+Not changed: retries, and HTTPS polling, which already refused redirects.
+
+Caveat: a session the caller supplies still follows redirects over WebSocket; the docs show how to stop it.
+
+Verification: the changed Python files parse, and `scripts/check-sdk-parity.py` accepts the reference. The redirect path was read in aiohttp 3.11.0, 3.13.5 and 3.14.5. **Not run: the test suite, `ruff`, `mypy` and the builds**, by whoever wrote this.
+
+Transparency Report: AI model Claude Opus 5.6 (Claude Code). Actions: wrote the fix, its tests and this entry. Oversight: written at the owner's request, reviewed through the pull request.
+
+## 2027-01-01: `ca_file` no longer needs the default certificates
+
+With `ca_file` or `self_signed=True`, the SDK's own session still read the default store first, so an empty or broken `REQUESTS_CA_BUNDLE` stopped a link that does not use it; now the SDK loads only the store in use (`src/thalovant/_hive.py`, `_aiohttp.py`; review of pull request 144). Tests added and the parity reference refreshed; **the test suite, `ruff`, `mypy` and the builds were not run** by whoever wrote this. Transparency Report: AI model Claude Opus 5.6 (Claude Code), fix, tests and this entry, at the owner's request, reviewed through the pull request.
+
+## 2027-01-01: a `ws://` link to this computer never uses a proxy
+
+Why: `ws://` to loopback is allowed because the access key does not leave the machine. With `HTTP_PROXY` or `ALL_PROXY` set and no `NO_PROXY`, it was dialled through the proxy, which received the key in the clear.
+
+Changed: `proxy_for` (`src/thalovant/_aiohttp.py`) names no proxy for a `ws://` or `http://` URL to loopback, by the same test as the refusal. Docs: `docs/cleartext-and-tls.md`, `AUDIT.md`. The parity reference follows. Tests: four in `tests/test_cleartext_and_tls.py`.
+
+Not changed: `wss://`, `https://`, and `ws://` to another host with `allow_cleartext=True`. HTTPS polling was not affected: it never dials `http://`.
+
+Caveats: a session the caller supplies keeps its own proxy. The control plane uses the same function, so an API at `http://localhost` is now reached directly too.
+
+Verification: the changed Python files parse, and `scripts/check-sdk-parity.py` accepts the reference. **Not run: the test suite, `ruff`, `mypy` and the builds**, by whoever wrote this.
+
+Transparency Report: AI model Claude Opus 5.6 (Claude Code). Actions: wrote the fix, its tests and this entry. Oversight: written at the owner's request, reviewed through the pull request.
+
+## 2027-01-01: an empty `ca_file` is refused
+
+Why: `ca_file=""`, for example from an empty environment variable, loaded the system's authorities without a word, though the option promises that only the given one is trusted (review of pull request 144).
+
+Changed: `checked_ca_file` in `src/thalovant/_aiohttp.py` raises `ValueError` for an empty or blank value when a client or a transport is made. `--ca-file ""` was ignored and is now refused too (`src/thalovant/cli.py`). `docs/cleartext-and-tls.md` and the parity reference follow. Test: `test_an_empty_ca_file_is_refused_before_any_trust_store_is_read`.
+
+Verification: the changed Python files parse, and `scripts/check-sdk-parity.py` accepts the reference. **Not run: the test suite, `ruff`, `mypy` and the builds**, by whoever wrote this; the checks of the pull request are the first run.
+
+Transparency Report: AI model Claude Opus 5.6 (Claude Code). Actions: wrote the fix, its test and this entry. Oversight: written at the owner's request, reviewed through the pull request.
+
+## 2027-01-01: a refused `ws://` link ends the session loops
+
+Why: `AsyncHubSession.run()` and the background dials of `HubSession` retried the refusal for ever, though only the caller can change it. The .NET, Swift and Node SDKs already stop, and Python is the reference.
+
+Changed: `ThalovantCleartextRefusedError` (new, public, with `host`) in `src/thalovant/errors.py`; `session.py`, `client.py`, `_question.py`, `_cleartext.py`, `cli.py` (`thalovant health` names it). The message shows an IPv6 host without brackets. `contracts/sdk-parity.json`: the reference moves again. Docs: `docs/cleartext-and-tls.md`, CLI, FAQ, QUICK_FACTS, CHANGELOG, AUDIT, SUGGESTIONS.
+
+Not changed: every other retry, `LinkSupervisor`, and the link-keeping vectors.
+
+Caveat: `HubSession` has no loop to raise from. It logs the refusal once and stays quiet until something is called on it.
+
+Verification: every changed Python file parses, and `scripts/check-sdk-parity.py` accepts the reference. **Not run: the test suite, `ruff`, `mypy`, the package build and the docs build.** The new tests have never run; run the whole suite before merging.
+
+Transparency Report: AI models Claude Fable 5.2 and Claude Opus 5.6 (Claude Code). Actions: wrote the change, its tests and these entries. Oversight: written at the owner's request, reviewed through the pull request.
+
+## 2027-01-01: `ws://` beyond this computer is refused; a private CA can be trusted
+
+Why: the WebSocket URL carries the hub access key, and `ws://` was accepted for any host, so anyone on the path could read it. `self_signed=True` switched certificate checks off without a word, and was the only option in the code for a hub with its own CA (security review of 2027-01-01).
+
+Changed: `src/thalovant/_cleartext.py` (new: the rule and its message), `_hive.py`, `_aiohttp.py`, `_question.py`, `client.py`, `transport.py`, `cli.py`. New keyword arguments `allow_cleartext=False` and `ca_file=None`, and `--allow-cleartext` and `--ca-file`. `self_signed=True` logs one warning for each connection. `contracts/sdk-parity.json`: the reference moves, so every consumer has to record it. Docs: `docs/cleartext-and-tls.md` (the rule for all SDKs), API reference, protocols, CLI, README, FAQ, QUICK_FACTS, CHANGELOG, AUDIT, SUGGESTIONS.
+
+Caveats: a hub reached over `ws://` on a local network stops connecting until the caller opts in or moves to `wss://`. Redirects were left open here and closed the same day (above).
+
+Not changed: `wss://`, HTTPS polling and MQTT without the new options. MQTT already refused a broker without TLS.
+
+Verification: every changed Python file parses, and `scripts/check-sdk-parity.py` accepts the reference. **Not run: the test suite, `ruff`, `mypy`, the package build and the docs build.** Nothing was tried against a real hub. The new tests have never run; run the whole suite before merging.
+
+Transparency Report: AI models Claude Fable 5.2 and Claude Opus 5.6 (Claude Code). Actions: wrote the change, its tests and these entries. Oversight: written at the owner's request, reviewed through the pull request.
+
 ## 2027-01-01: the job that can publish installs nothing
 
 Why: the publish job installed the test dependencies (packages of OpenVoiceOS and HiveMind, open version ranges) and ran the tests while holding the PyPI identity and a write token. Those projects' credentials were taken on 2026-12-31; one bad release of theirs could have published `thalovant` under our name (security review of 2027-01-01, finding 2).

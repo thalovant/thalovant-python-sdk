@@ -4,6 +4,22 @@ Known issues, technical debt and security findings for `thalovant` (the Python S
 
 Test run behind this file: `python -m pytest -q` on Python 3.12, 1828 passed, 1 skipped (branch `feature/intercom-v1`, final-API round, 2026-11-11). `ruff`, `mypy` and `scripts/check-sdk-parity.py` also pass. (The 0.11.0 round before it: 1621 passed, 1 skipped.)
 
+## 2027-01-01: the access key over `ws://`, and certificates nobody checks
+
+Security review of 2027-01-01. Lines are at `main` c2bbc97.
+
+- **Fixed: `ws://` was dialled to any host, with the access key in the URL.** `AsyncHiveMindWSSTransport._endpoint` accepted both schemes (`src/thalovant/_hive.py:1369`) and `_authorized_wss_url` put the key in the query (`:1396`). `_endpoint` now asks `check_cleartext` (`src/thalovant/_cleartext.py`): loopback only, or `allow_cleartext=True`. Tests: `test_ws_to_a_public_host_is_refused_by_default`, `test_the_refusal_holds_neither_the_key_nor_the_query_nor_the_userinfo` (`tests/test_cleartext_and_tls.py`), `test_ws_to_another_name_is_refused_before_the_hub_sees_the_key` (`tests/test_wss_end_to_end.py`).
+- **Not confirmed: the broker password in the clear over `mqtt://` or `tcp://`.** `HiveMindMQTTTransport._connect_once` takes these schemes (`src/thalovant/transport.py:686`), then refuses a broker without TLS (`:690`) and always calls `tls_set()` (`:699`). They are spellings, not cleartext. Now held by `test_an_mqtt_broker_without_tls_is_refused_and_nothing_opts_out`.
+- **Fixed: `self_signed=True` was silent, and there was no other way to reach a hub with a private CA than an environment variable.** `_ssl()` returned `False` (`src/thalovant/_hive.py:373`). It still does, with one warning for each connection; `ca_file` checks against a given CA.
+- **Fixed the same day: a `ws://` link to this computer could go through a proxy.** With `HTTP_PROXY` or `ALL_PROXY` set and no `NO_PROXY`, the proxy received the URL and the key in it. `proxy_for` (`src/thalovant/_aiohttp.py`) now names none for `ws://` and `http://` to loopback. Test: `test_a_ws_link_to_this_computer_never_uses_a_proxy`. A session the caller supplies keeps its own proxy.
+- **Fixed the same day: the sessions retried the refusal for ever.** It counted as a hub that cannot be reached. `AsyncHubSession.run()` now raises `ThalovantCleartextRefusedError` at once (`_keep_up`, `src/thalovant/session.py`), and `HubSession.warm()` and `probe()` stop dialling and log it once. Tests: `test_run_raises_the_refusal_at_once`, `test_run_does_not_wait_out_its_ladder_when_another_call_met_the_refusal`, `test_the_blocking_session_stops_dialling_by_itself` (`tests/test_cleartext_and_tls.py`).
+- **Fixed the same day: a redirect could leave TLS.** aiohttp's `ws_connect` followed one from `wss://` to `http://`, and a redirect that repeats the query sent the key in the clear. The SDK's own session now refuses it before the new address is contacted (`_refusing_redirects`, `src/thalovant/_hive.py`), by a trace that aiohttp 3.11.0, 3.13.5 and 3.14.5 all call at that point (read in their source). HTTPS polling already refused redirects. Tests: `test_a_redirect_of_the_websocket_request_is_not_followed`, `test_https_polling_asks_for_no_redirect_on_any_session`.
+
+Still open:
+
+- **A session the caller supplies follows redirects over WebSocket.** `ws_connect` of aiohttp has no option to refuse them, and the SDK does not change a session it was given. `docs/cleartext-and-tls.md` shows the trace that refuses them. HTTPS polling is not affected.
+- `allow_cleartext=True` shows the key to the network, by design.
+
 ## 2027-01-01: the job that can publish installs nothing
 
 Before this date `publish.yml` installed the package with its test dependencies (`pip install -e ".[dev]"`: `hivemind-bus-client`, `poorman-handshake`, `ovos-spec-tools`, open version ranges, no hashes) and ran the tests in the job that holds the PyPI identity and a write token. A bad release of one of those packages could have published `thalovant` with a valid attestation. The credentials of those projects were taken in the theft of 2026-12-31.

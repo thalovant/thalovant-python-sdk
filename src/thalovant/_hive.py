@@ -32,6 +32,8 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from typing import TYPE_CHECKING
 
+from thalovant._cleartext import check_cleartext
+
 from . import _aiohttp
 from ._loop import OffLoop, spawn
 from ._question import SEND_GATE, SendGate
@@ -50,6 +52,8 @@ from .identity import ThalovantIdentity
 from .models import ThalovantConnectionInfo, ThalovantHealth
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    import ssl
+
     import aiohttp
 
     from ._noise_runtime import NoiseClientProtocol
@@ -275,8 +279,57 @@ class _Closed(Exception):
         self.refused = refused
 
 
+class _TrustFileError(ThalovantConnectionError):
+    """``ca_file`` could not be loaded; raised as it is, so the caller reads which file."""
+
+
+def _load_ca_file(ca_file: str) -> ssl.SSLContext:
+    """The TLS context for *ca_file*, or :class:`_TrustFileError` saying what is wrong with it."""
+    try:
+        return _aiohttp.ca_file_context(ca_file)
+    except (OSError, ValueError) as err:
+        # Not chained: the message already names the file and the kind of failure.
+        raise _TrustFileError(
+            f"Could not load ca_file {ca_file!r} ({type(err).__name__}): "
+            "it must be a readable PEM bundle of CA certificates."
+        ) from None
+
+
+class _RedirectedError(ThalovantConnectionError):
+    """The hub's address answered the WebSocket request with a redirect, which was not followed."""
+
+
+def _refusing_redirects() -> aiohttp.TraceConfig:
+    """For a session of the SDK's: a redirect it would follow raises :class:`_RedirectedError`.
+
+    The URL of the WebSocket request holds the access key, and a redirect that
+    repeats it can lead off TLS or to another host. ``ws_connect`` has no
+    option to refuse one. aiohttp announces a redirect before it reads where
+    it leads, so nothing is looked up or sent there.
+    """
+    trace: aiohttp.TraceConfig = _aio().TraceConfig()
+
+    async def refuse(_session: Any, _context: Any, redirect: Any) -> None:
+        """Drop the answer's connection and stop the request."""
+        redirect.response.close()
+        # Without the address it names: that can repeat the access key.
+        raise _RedirectedError(
+            "the address answered with a redirect, which is not followed. Use the hub's own address."
+        )
+
+    trace.on_request_redirect.append(refuse)
+    return trace
+
+
 class AsyncHiveMindTransport:
     """One hub connection, reconnectable, with subscriptions that outlive it.
+
+    TLS: certificates are checked against the public authorities by default.
+    ``ca_file`` (a PEM bundle) checks against a private CA instead, and is the
+    way to reach a self-hosted hub. ``self_signed=True`` checks nothing -- a
+    last resort, warned about on every connection. ``allow_cleartext`` lets
+    the WebSocket carrier dial ``ws://`` beyond loopback; see
+    :mod:`thalovant._cleartext`.
 
     Subclasses supply the carrier. Subscribers are called on the loop; a
     subscriber that raises is logged and does not cost the others their
@@ -299,8 +352,16 @@ class AsyncHiveMindTransport:
         self_signed: bool = False,
         session: aiohttp.ClientSession | None = None,
         session_id: str | None = None,
+        allow_cleartext: bool = False,
+        ca_file: str | None = None,
         **_: Any,
     ) -> None:
+        ca_file = _aiohttp.checked_ca_file(ca_file)
+        if self_signed and ca_file is not None:
+            raise ValueError(
+                "Give ca_file or self_signed=True, not both: ca_file checks the hub's certificate "
+                "against your CA, self_signed=True checks nothing."
+            )
         self.identity = identity
         self.useragent = useragent
         self.connect_timeout = connect_timeout
@@ -308,6 +369,12 @@ class AsyncHiveMindTransport:
         self.send_timeout = send_timeout
         self.noise_state_dir = noise_state_dir
         self.self_signed = self_signed
+        #: Whether ``ws://`` may be dialled to a host that is not loopback.
+        self.allow_cleartext = bool(allow_cleartext)
+        #: A PEM bundle of CA certificates to check the hub's certificate
+        #: against, instead of the public authorities.
+        self.ca_file = ca_file
+        self._ca_context: ssl.SSLContext | None = None
         self._external_session = session
         self._own_session: aiohttp.ClientSession | None = None
         self._protocol: NoiseClientProtocol | None = None
@@ -368,18 +435,46 @@ class AsyncHiveMindTransport:
         raise NotImplementedError
 
     def _ssl(self) -> Any:
-        """``ssl=`` for one request: a caller's session keeps its own TLS settings."""
+        """``ssl=`` for one request: a caller's session keeps its own TLS settings.
+
+        ``ca_file`` decides on either session; the handshake loads it off the
+        loop first, once for each connection.
+        """
         if self.self_signed:
             return False
+        if self.ca_file is not None:
+            if self._ca_context is None:
+                self._ca_context = _load_ca_file(self.ca_file)
+            return self._ca_context
         if self._external_session is not None:
             return True
         return _aiohttp.client_ssl()
+
+    def _tls_host(self) -> str | None:
+        """The host whose certificate this carrier checks; ``None`` when it uses no TLS."""
+        return None
+
+    def _warn_unverified(self) -> None:
+        """Say, once for each connection, that nothing checks the hub's certificate."""
+        if not self.self_signed:
+            return
+        host = self._tls_host()
+        if host is None:
+            return
+        log.warning(
+            "TLS certificate checks are off for the hub connection to %s (self_signed=True): "
+            "anyone on the network path can pose as the hub. Prefer ca_file, which checks the "
+            "certificate against your own CA.",
+            host,
+        )
 
     def _http_session(self) -> aiohttp.ClientSession:
         if self._external_session is not None:
             return self._external_session
         if self._own_session is None or self._own_session.closed:
-            self._own_session = _aiohttp.new_session(cookie_jar=_aio().DummyCookieJar())
+            self._own_session = _aiohttp.new_session(
+                tls=self._ssl(), cookie_jar=_aio().DummyCookieJar(), trace_configs=[_refusing_redirects()]
+            )
         return self._own_session
 
     async def aclose(self) -> None:
@@ -652,9 +747,10 @@ class AsyncHiveMindTransport:
             if protocol is None or not protocol.kk_failed or self._closing:
                 raise
             log.debug("KK handshake refused; trying XX to tell a wrong password from a changed hub key")
-            await self._connect_once()
+            # The same connection, tried the other way: already warned about.
+            await self._connect_once(announce=False)
 
-    async def _connect_once(self) -> None:
+    async def _connect_once(self, *, announce: bool = True) -> None:
         self._own()
         if self.is_connected():
             return
@@ -665,6 +761,8 @@ class AsyncHiveMindTransport:
             raise ThalovantConnectionError(
                 "Previous connection cleanup failed; retry disconnect before reconnecting."
             ) from None
+        if announce:
+            self._warn_unverified()
         self._connecting = True
         self._generation += 1
         generation = self._generation
@@ -731,7 +829,7 @@ class AsyncHiveMindTransport:
             self._reader = asyncio.ensure_future(self._read(carrier, generation, verdict))
         except BaseException as exc:
             await self._abort_connection(carrier, generation, exc)
-            if isinstance(exc, (asyncio.CancelledError, ThalovantTimeoutError)):
+            if isinstance(exc, (asyncio.CancelledError, ThalovantTimeoutError, _TrustFileError)):
                 raise
             raise self._connect_error(exc) from exc
 
@@ -887,7 +985,12 @@ class AsyncHiveMindTransport:
         protocol = self._protocol
         assert protocol is not None
         loop = asyncio.get_running_loop()
-        if self._external_session is None and not self.self_signed:
+        if self.ca_file is not None:
+            # Read again for each connection, so a replaced file is picked up.
+            # It replaces the default authorities, so those are not loaded.
+            self._ca_context = await loop.run_in_executor(None, _load_ca_file, self.ca_file)
+            self._check(generation)
+        elif self._external_session is None and not self.self_signed:
             # Loading the CA bundle reads files: do it once, off the loop.
             await loop.run_in_executor(None, _aiohttp.client_ssl)
         await carrier.open(self.connect_timeout)
@@ -1281,7 +1384,8 @@ class _WSSCarrier:
         url = transport._authorized_wss_url()
         options: dict[str, Any] = {}
         if transport._external_session is None:
-            # A proxy named in the environment, as websocket-client honoured one.
+            # A proxy named in the environment, as websocket-client honoured
+            # one; never for a ws:// link to this computer.
             options["proxy"] = _aiohttp.proxy_for(url)
         try:
             connecting: Any = transport._http_session().ws_connect(
@@ -1362,13 +1466,27 @@ class AsyncHiveMindWSSTransport(AsyncHiveMindTransport):
         super().__init__(identity, **kwargs)
 
     def _endpoint(self) -> Any:
+        """The WebSocket endpoint, parsed, or an error when it may not be dialled.
+
+        Every use of the endpoint goes through here -- the preflight, the pin
+        and the URL that carries the access key -- so a ``ws://`` link that
+        :func:`thalovant._cleartext.check_cleartext` refuses is never built.
+        """
         endpoint = self.identity.endpoint_for("wss")
         if not endpoint:
             raise ThalovantConnectionError("The identity does not include a WSS endpoint.")
         parsed = urlparse(endpoint)
         if parsed.scheme not in {"ws", "wss"} or not parsed.netloc:
             raise ThalovantConnectionError("WSS endpoint must start with ws:// or wss://.")
+        if parsed.scheme == "ws":
+            check_cleartext("ws", parsed.hostname, allow_cleartext=self.allow_cleartext)
         return parsed
+
+    def _tls_host(self) -> str | None:
+        """The hub's host over ``wss://``; ``None`` over ``ws://``, which has no certificate."""
+        parsed = self._endpoint()
+        # The host alone: the rest of the authority can hold a user and a password.
+        return (parsed.hostname or "the hub") if parsed.scheme == "wss" else None
 
     def _pin_id(self) -> str:
         # hivemind-bus-client pinned the hub's key under "<scheme>://<host>:<port>";
@@ -1407,6 +1525,8 @@ class AsyncHiveMindWSSTransport(AsyncHiveMindTransport):
             return ThalovantHubRefusedError("HiveMind WSS connect failed: the hub refused the credentials.")
         if isinstance(error, ThalovantHubKeyChangedError):
             return ThalovantHubKeyChangedError("HiveMind WSS connect failed: the hub's Noise key is not the one pinned.")
+        if isinstance(error, _RedirectedError):
+            return ThalovantConnectionError(f"HiveMind WSS connect failed: {error}")
         return ThalovantConnectionError("HiveMind WSS connect failed.")
 
 
@@ -1646,6 +1766,10 @@ class AsyncHiveMindHTTPTransport(AsyncHiveMindTransport):
 
     def _pin_id(self) -> str:
         return self.identity.endpoint_base()
+
+    def _tls_host(self) -> str | None:
+        """The hub's host: this carrier is always HTTPS."""
+        return urlparse(self.identity.endpoint_base()).hostname or "the hub"
 
     def _preflight(self) -> None:
         scheme = urlparse(self.identity.endpoint_base()).scheme

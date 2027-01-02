@@ -397,6 +397,23 @@ class ThalovantHubKeyChangedError(ThalovantConnectionError):
     """
 
 
+class ThalovantCleartextRefusedError(ThalovantConnectionError):
+    """Raised when this SDK refuses a ``ws://`` link that would show the access key to the network.
+
+    Nothing was dialled. The link is beyond this computer, and the caller did
+    not pass ``allow_cleartext=True`` (``docs/cleartext-and-tls.md``). Only
+    the caller can change that, so :meth:`AsyncHubSession.run` stops on it at
+    once, and a question does not wait for the link.
+
+    ``host`` is the host the link names, an IPv6 address without brackets;
+    empty when the URL has none.
+    """
+
+    def __init__(self, *args: object, host: str = "") -> None:
+        super().__init__(*args)
+        self.host = host
+
+
 class ThalovantAuthError(ThalovantAPIError):
     """Raised when the control plane will not act on the credential itself.
 

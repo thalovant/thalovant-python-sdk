@@ -215,6 +215,13 @@ new key. `announce` never uses a request timeout below 25 s (the API waits up to
 hub). The hub, client and announcement ids are refused locally when they are `.`, `..`, empty,
 or hold `/`, `?`, `#`, a backslash or a control character.
 
+## Links without TLS, and private certificates
+
+A `ws://` hub is refused unless it is on this computer, because the access key is in the URL. Use `wss://`,
+or pass `allow_cleartext=True` if you trust the network. For a hub with its own CA, pass `ca_file="ca.pem"`.
+`self_signed=True` checks nothing and is the last resort. The rule in full:
+[docs/cleartext-and-tls.md](docs/cleartext-and-tls.md).
+
 ## Documentation
 
 | Topic | Link |
