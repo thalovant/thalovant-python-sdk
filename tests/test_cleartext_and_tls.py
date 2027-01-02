@@ -496,6 +496,75 @@ def test_an_mqtt_broker_without_tls_is_refused_and_nothing_opts_out() -> None:
             transport.connect()
 
 
+# -- a link to this computer stays on it ----------------------------------------------
+
+PROXY = "http://proxy.example.test:3128"
+LOOPBACK_URLS = ["ws://localhost:5678/", "ws://LOCALHOST:5678/", "ws://127.0.0.1:5678/", "ws://127.8.9.10:5678/",
+                 "ws://[::1]:5678/"]
+
+
+@pytest.fixture(params=["HTTP_PROXY", "ALL_PROXY", "http_proxy", "all_proxy"])
+def proxied(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """An environment that names a proxy, and no ``NO_PROXY``."""
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    monkeypatch.delenv("REQUEST_METHOD", raising=False)
+    monkeypatch.setenv(request.param, PROXY)
+    return str(request.param)
+
+
+def _dialled_through(transport: AsyncHiveMindWSSTransport, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """The options the WebSocket is dialled with; the dial itself is stopped."""
+    dialled: list[dict[str, Any]] = []
+
+    class Session:
+        def ws_connect(self, url: str, **options: Any) -> None:
+            dialled.append(options)
+            raise OSError("stopped before a socket")
+
+    monkeypatch.setattr(transport, "_http_session", Session)
+    with pytest.raises(ThalovantConnectionError, match="Could not reach the hub"):
+        asyncio.run(transport._new_carrier().open(1.0))
+    assert len(dialled) == 1
+    return dialled[0]
+
+
+@pytest.mark.parametrize("endpoint", LOOPBACK_URLS)
+def test_a_ws_link_to_this_computer_never_uses_a_proxy(
+    endpoint: str, proxied: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The proxy would be handed the URL, and the access key in it."""
+    assert _dialled_through(wss(endpoint), monkeypatch)["proxy"] is None
+    # The opt-in is for other hosts; it does not bring the proxy back for this one.
+    assert _dialled_through(wss(endpoint, allow_cleartext=True), monkeypatch)["proxy"] is None
+
+
+def test_an_allowed_ws_link_to_another_host_keeps_its_proxy(proxied: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    transport = wss("ws://hub.example.test:5678/", allow_cleartext=True)
+    assert _dialled_through(transport, monkeypatch)["proxy"] == PROXY
+
+
+def test_tls_links_keep_their_proxy_and_http_to_this_computer_has_none(
+    proxied: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", PROXY)
+    for host in ("hub.example.test", "localhost", "127.0.0.1", "[::1]"):
+        assert _aiohttp.proxy_for(f"wss://{host}:8443/") == PROXY
+        assert _aiohttp.proxy_for(f"https://{host}:8443/") == PROXY
+    for host in ("localhost", "LOCALHOST", "127.0.0.1", "[::1]"):
+        assert _aiohttp.proxy_for(f"http://{host}:8080/") is None
+    # The same literal test as the refusal: a name that only looks local is not.
+    for host in ("localhost.example.test", "a.localhost", "hub.example.test"):
+        assert _aiohttp.proxy_for(f"http://{host}:8080/") == PROXY
+
+
+def test_a_session_of_the_callers_is_given_no_proxy_option(proxied: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its proxy settings are the caller's, as its TLS settings are."""
+    transport = wss("ws://127.0.0.1:5678/", session=object())
+    assert "proxy" not in _dialled_through(transport, monkeypatch)
+
+
 # -- a certificate nobody checks ----------------------------------------------------
 
 

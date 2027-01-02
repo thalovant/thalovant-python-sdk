@@ -22,6 +22,8 @@ import ssl
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
+from thalovant._cleartext import is_loopback_host
+
 if TYPE_CHECKING:  # pragma: no cover - typing only
     import aiohttp
 
@@ -107,11 +109,19 @@ def proxy_for(url: str) -> str | None:
     ``HTTPS_PROXY``, ``HTTP_PROXY``, ``ALL_PROXY`` and ``NO_PROXY``; a
     WebSocket follows its HTTP scheme. Credentials in ``.netrc`` are never
     read, unlike aiohttp's own ``trust_env``.
+
+    ``None`` for a ``ws://`` or ``http://`` URL to this computer, whatever
+    the environment says: such a link is allowed without TLS because the key
+    in it does not leave the machine, and a proxy would be handed it in the
+    clear. The host is judged as :func:`thalovant._cleartext.is_loopback_host`
+    judges it for the refusal.
     """
     import urllib.request
     from urllib.parse import urlsplit
 
     parsed = urlsplit(url)
+    if parsed.scheme in {"ws", "http"} and is_loopback_host(parsed.hostname):
+        return None
     scheme = {"wss": "https", "ws": "http"}.get(parsed.scheme, parsed.scheme)
     proxies = urllib.request.getproxies_environment()
     if not proxies:

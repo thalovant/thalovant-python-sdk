@@ -1356,7 +1356,8 @@ class _WSSCarrier:
         url = transport._authorized_wss_url()
         options: dict[str, Any] = {}
         if transport._external_session is None:
-            # A proxy named in the environment, as websocket-client honoured one.
+            # A proxy named in the environment, as websocket-client honoured
+            # one; never for a ws:// link to this computer.
             options["proxy"] = _aiohttp.proxy_for(url)
         try:
             connecting: Any = transport._http_session().ws_connect(

@@ -1,5 +1,19 @@
 # Maintenance Report
 
+## 2027-01-01: a `ws://` link to this computer never uses a proxy
+
+Why: `ws://` to loopback is allowed because the access key does not leave the machine. With `HTTP_PROXY` or `ALL_PROXY` set and no `NO_PROXY`, it was dialled through the proxy, which received the key in the clear.
+
+Changed: `proxy_for` (`src/thalovant/_aiohttp.py`) names no proxy for a `ws://` or `http://` URL to loopback, by the same test as the refusal. Docs: `docs/cleartext-and-tls.md`, `AUDIT.md`. The parity reference follows. Tests: four in `tests/test_cleartext_and_tls.py`.
+
+Not changed: `wss://`, `https://`, and `ws://` to another host with `allow_cleartext=True`. HTTPS polling was not affected: it never dials `http://`.
+
+Caveats: a session the caller supplies keeps its own proxy. The control plane uses the same function, so an API at `http://localhost` is now reached directly too.
+
+Verification: the changed Python files parse, and `scripts/check-sdk-parity.py` accepts the reference. **Not run: the test suite, `ruff`, `mypy` and the builds**, by whoever wrote this.
+
+Transparency Report: AI model Claude Opus 5.6 (Claude Code). Actions: wrote the fix, its tests and this entry. Oversight: written at the owner's request, reviewed through the pull request.
+
 ## 2027-01-01: an empty `ca_file` is refused
 
 Why: `ca_file=""`, for example from an empty environment variable, loaded the system's authorities without a word, though the option promises that only the given one is trusted (review of pull request 144).

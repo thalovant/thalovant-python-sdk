@@ -24,6 +24,7 @@ The WebSocket URL carries the hub access key in its query, so without TLS the ke
 
 7. Nothing retries it, because only the caller can change the answer. A loop that keeps a link up ends with this error at once, before its rule for a hub that cannot be reached. If another call meets the refusal while the loop waits for its next attempt, the loop says so at once as well.
 8. A question does not wait for the link. `connect()`, `ask()`, `emit()` and the other sends raise the error as it is, at the first try. `doctor()` and the health check give it as the reason.
+9. A `ws://` link to loopback never goes through a proxy named in the environment (`HTTP_PROXY`, `ALL_PROXY`), with or without `NO_PROXY`, because the proxy would receive the key. Other links use the proxy as before, including `ws://` to another host with the opt-in.
 
 ```python
 client = ThalovantClient(identity, protocol="wss", allow_cleartext=True)
@@ -32,6 +33,8 @@ client = ThalovantClient(identity, protocol="wss", allow_cleartext=True)
 `AsyncThalovantClient`, `HiveMindWSSTransport` and `AsyncHubSession.for_identity` take the same argument. On the command line it is `--allow-cleartext`. If you build the transport yourself, give it to the transport: a client given both raises `ValueError`.
 
 `AsyncHubSession.run()` raises the error. `HubSession` has no loop to raise it from: it stops connecting in the background and logs the reason once, as an error on `thalovant.session`. Each call on it still tries, and raises.
+
+A `session` you pass to `AsyncThalovantClient` or a transport is yours, its proxy included. One made with `trust_env=True` or with a `proxy` can send a loopback link, and the key, to that proxy.
 
 HTTPS polling and MQTT have no such option, because they never run without TLS. An `http://` hub and a broker without TLS are refused whatever you pass. A broker written `mqtt://` or `tcp://` is dialled with TLS when its credentials say `tls: true`, and refused otherwise.
 
@@ -55,6 +58,6 @@ client = ThalovantClient(identity, ca_file="/etc/thalovant/home-ca.pem")
 
 Same rule, same wording, same default, same error name where the language allows it. The link-keeping vectors do not change: this refusal is not something a hub said, so `LinkSupervisor` is not asked about it. The option is `allowCleartext` or `AllowCleartext` where the language writes names that way, and the message names it as the language does.
 
-Tests to have: another host refused by default and allowed with the option; `localhost`, `127.0.0.1` and `[::1]` allowed; `wss://` unchanged; neither the key nor the query in the message; nothing dialled; the keep-up loop ends at the first refusal, also when another call met it during a wait; a question asked after the link dropped does not wait for it; an ordinary connection failure is still retried.
+Tests to have: another host refused by default and allowed with the option; `localhost`, `127.0.0.1` and `[::1]` allowed; `wss://` unchanged; neither the key nor the query in the message; nothing dialled; the keep-up loop ends at the first refusal, also when another call met it during a wait; a question asked after the link dropped does not wait for it; an ordinary connection failure is still retried; with `HTTP_PROXY` or `ALL_PROXY` set, `localhost` in any case, `127.0.0.1` and `[::1]` are dialled directly.
 
 Python: `src/thalovant/_cleartext.py` (`is_loopback_host`, `check_cleartext`), `AsyncHiveMindWSSTransport._endpoint` and `AsyncHiveMindTransport._ssl` (`src/thalovant/_hive.py`), `AsyncHubSession._keep_up` and `HubSession.warm` (`src/thalovant/session.py`); `tests/test_cleartext_and_tls.py`.
