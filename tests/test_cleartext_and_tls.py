@@ -663,10 +663,14 @@ def test_a_redirect_of_the_websocket_request_is_not_followed(
     assert not redirecting.contacted()
 
 
-def test_a_session_of_the_callers_can_refuse_redirects_as_the_docs_say(
+def test_a_trace_of_the_callers_against_redirects_is_left_as_it_is(
     redirecting: Redirecting, tmp_path: Any
 ) -> None:
-    """The SDK adds nothing to it; this is the trace docs/cleartext-and-tls.md gives."""
+    """The trace the docs gave before the SDK refused redirects on any session.
+
+    It is not needed any more (``test_redirects_on_a_callers_session.py``), and
+    a session that has it keeps it: the SDK adds and removes nothing.
+    """
 
     async def no_redirect(session: Any, context: Any, params: Any) -> None:
         params.response.close()

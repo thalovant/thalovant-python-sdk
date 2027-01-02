@@ -10,13 +10,14 @@
 | Data plane | `ThalovantClient`, `AsyncThalovantClient`, `ThalovantAgent`, `AsyncHubSession` |
 | Sleep, new network | `AsyncHubSession.run()` looks every 2 s, and replaces its link after a new network or a sleep of more than 20 s, once the calls under way have ended |
 | `ws://` hub | refused with `ThalovantCleartextRefusedError` (`host`; a `ThalovantConnectionError`; never retried, ends `AsyncHubSession.run()`) unless the host is `localhost`, in `127.0.0.0/8` or `::1`, or `allow_cleartext=True` (`--allow-cleartext`); `src/thalovant/_cleartext.py`, `docs/cleartext-and-tls.md` |
+| Redirects | never followed on a request with the access key or an API token, on the SDK's session and on an `aiohttp.ClientSession` or requests-style session the caller passes in; a 3xx is a `ThalovantConnectionError` (hub) or `ThalovantAPIError` (API) that names neither the key nor the new address; `_open_websocket` (`src/thalovant/_hive.py`), `tests/test_redirects_on_a_callers_session.py` |
 | Certificates | checked by default; `ca_file=<PEM>` (`--ca-file`) for a private CA on WSS, HTTPS and MQTT; `self_signed=True` checks nothing and warns on `thalovant.transport` at each connection |
 | Control plane | `ThalovantControlPlane`, `AsyncThalovantControlPlane` (`src/thalovant/control.py`) |
 | Errors | `ThalovantAPIError` (`status_code`, `code`, `detail` (else `message`), `problem`, `fields`, `retry_after_seconds`), `ThalovantPlanError`, `ThalovantAuthError` (`src/thalovant/errors.py`) |
 | Intercom errors | no `input` or `ctx` member at any depth of `problem` (`_drop_echoes`, `src/thalovant/control.py`) |
 | Token | `ApiToken` (`access_token`, `token_type`, `scopes`, `expires_at`, `token_id`, `ai_disclosure`) |
 | Release | merge to `main` with a new version -> `auto-release.yml` tags and dispatches `publish.yml` (PyPI trusted publishing, since 0.14.11; no token is stored) |
-| Parity reference digest | `9204bba5f2754eadfbfc2b0aa3f3c811e4d10f2ee63613357b960f08eddfbdcd` (unreleased; `ebc9e9832711...` on 0.14.11, `98ab2609ccfd...` on 0.14.2) |
+| Parity reference digest | `8fffb9096b07bda4e2999e57b54849eb03bc67954686d0f69237a41695c8b078` (unreleased; `9204bba5f275...` on 0.14.12, `ebc9e9832711...` on 0.14.11, `98ab2609ccfd...` on 0.14.2) |
 
 ## Sign-in (0.11.0)
 

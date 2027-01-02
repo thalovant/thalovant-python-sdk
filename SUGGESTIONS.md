@@ -1,5 +1,11 @@
 # Suggestions: thalovant (Python SDK)
 
+## A redirect option on aiohttp's `ws_connect`
+
+- **Problem:** `ClientSession.ws_connect` has no `allow_redirects`, so on a caller's session the SDK refuses a redirect by running aiohttp's undocumented `ClientSession._ws_connect` on a stand-in (`_open_websocket`, `_RedirectsOff`, `src/thalovant/_hive.py`). An aiohttp release can rename that routine; the connection then fails with an error that says so, for every caller who passes a session.
+- **Proposal:** ask aiohttp for `allow_redirects` (or `max_redirects`) on `ws_connect`, and use it once the floor of `aiohttp>=3.11` can move. Until then, run `tests/test_redirects_on_a_callers_session.py` against each new aiohttp release (the six-hourly parity job installs the newest one, but runs three other test files).
+- **Impact:** small. Removes the SDK's only use of a private aiohttp name.
+
 ## `connect()` and `ask()` on a link the hub is about to refuse
 
 - **Problem:** after an XX handshake `connect()` returns before the hub has judged the client's key (`AsyncHiveMindTransport._attempt`, `src/thalovant/_hive.py`). Sends, `healthcheck()` and `doctor()` wait for the verdict; plain `connect()` does not, and `ask()` on a refused WebSocket link fails with "HiveMind transport stopped: ... closed (1008)" instead of `ThalovantClientKeyRejectedError`.

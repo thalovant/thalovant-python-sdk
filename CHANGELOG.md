@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A redirect is refused on a session you pass in as well.** 0.14.12 refuses a redirect of the WebSocket request on the session the SDK makes. An `aiohttp.ClientSession` of yours still followed it, with the access key in the URL. The SDK now asks for no redirect on that request too, and does not change your session.
+  - Read first: a hub address that redirects stops connecting on your session as well. Use the hub's own address.
+  - The refusal goes through `ClientSession._ws_connect`, a routine aiohttp does not document, because `ws_connect` takes no such option. Checked on aiohttp 3.11.0 and 3.14.5. With an aiohttp that has no such routine the connection fails before anything is sent, and the error says why.
+  - An object that is not an `aiohttp.ClientSession` is used through its own `ws_connect`, as before. A subclass of `ClientSession` that overrides `ws_connect` is no longer called through its override.
+  - An answer from 300 to 399 to the WebSocket request now reads "answered with a redirect" on either session. 300 and 304 to 306 read "refused the WebSocket upgrade" before.
+  - The trace that `docs/cleartext-and-tls.md` gave for your session is no longer needed.
+  - HTTPS polling and the API clients already asked for no redirect on every request. Nothing changes there; they are now tested with a session of the caller's.
+  - Tests: `tests/test_redirects_on_a_callers_session.py`.
 - **A `ws://` hub that is not on this computer is refused.** The access key is in the WebSocket URL, so `ws://` showed it to anyone on the path. `connect()`, `ask()` and the sends raise `ThalovantCleartextRefusedError` (new, a `ThalovantConnectionError` with a `host`), which says what to do, before anything is dialled.
   - Read first: this stops a client that reaches its hub over `ws://` on a home or office network. Use `wss://`, or pass `allow_cleartext=True` (`--allow-cleartext`) if you trust the network. `localhost`, `127.0.0.0/8` and `::1` still work.
   - `AsyncHubSession.run()` raises it at once instead of retrying. `HubSession` stops connecting in the background and logs the reason once. `doctor()` and `thalovant health` name it. Every other failure is retried as before.
@@ -9,7 +17,7 @@
 - **New: `ca_file`**, a PEM bundle to check the hub's certificate against, for a hub with its own CA. On the clients, the three transports and the command line (`--ca-file`). Use it in place of `self_signed=True`, which checks nothing.
   - An empty or blank `ca_file` raises `ValueError`. It is never read as "use the public authorities".
   - The SDK does not load the default certificates for a link with `ca_file` or `self_signed=True`, so a broken `REQUESTS_CA_BUNDLE` does not stop it.
-- **A redirect of the WebSocket request is no longer followed.** It could lead off TLS with the access key in the URL. The connection fails with a `ThalovantConnectionError` that says so, and is retried like any other. Read first: a hub address that redirects stops working; use the hub's own address. A session you pass in still follows redirects: see `docs/cleartext-and-tls.md`.
+- **A redirect of the WebSocket request is no longer followed.** It could lead off TLS with the access key in the URL. The connection fails with a `ThalovantConnectionError` that says so, and is retried like any other. Read first: a hub address that redirects stops working; use the hub's own address.
 - **A `ws://` link to this computer never goes through a proxy** named by `HTTP_PROXY` or `ALL_PROXY`, with or without `NO_PROXY`. An API at `http://localhost` is reached directly too.
 - **`self_signed=True` logs a warning** on `thalovant.transport`, once for each connection.
 - The rule, for every SDK: `docs/cleartext-and-tls.md`. Tests: `tests/test_cleartext_and_tls.py`.

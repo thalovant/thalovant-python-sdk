@@ -4,6 +4,20 @@ Known issues, technical debt and security findings for `thalovant` (the Python S
 
 Test run behind this file: `python -m pytest -q` on Python 3.12, 1828 passed, 1 skipped (branch `feature/intercom-v1`, final-API round, 2026-11-11). `ruff`, `mypy` and `scripts/check-sdk-parity.py` also pass. (The 0.11.0 round before it: 1621 passed, 1 skipped.)
 
+## 2027-01-02: redirects on a session the caller supplies
+
+Lines are at `main` 380f3f5 (0.14.12). Test run behind this entry: `python -m pytest` on a cluster test pod, Python 3.13.18 with aiohttp 3.14.5, two workers: 2284 passed, 1 skipped. With aiohttp 3.11.0, six files (`test_redirects_on_a_callers_session.py`, `test_cleartext_and_tls.py`, `test_control_security.py`, `test_wss_end_to_end.py`, `test_sdk_parity_contract.py`, `test_dependency_floor.py`): 243 passed, 1 skipped. `ruff check src tests scripts`, `mypy` (strict) and `scripts/check-sdk-parity.py` pass there. **Not run: Python 3.10 to 3.12 and 3.14, the build and `twine check`, the parity check against the eight consumers, and GitHub Actions (switched off).**
+
+- **Fixed: an `aiohttp.ClientSession` of the caller's followed a redirect of the WebSocket request.** The URL holds the access key, and only the SDK's own session had the refusing trace (`_refusing_redirects`, `src/thalovant/_hive.py:302`). `_WSSCarrier._dial` now opens the socket on a caller's session through `_open_websocket`, which runs aiohttp's `ClientSession._ws_connect` on a stand-in (`_RedirectsOff`) that adds `allow_redirects=False` to the request. The session is not changed. Tests: `test_the_websocket_request_follows_no_redirect_on_a_session_of_the_callers` (another host, `http://` from TLS, the same host; 301, 302, 303, 307, 308), `test_the_blocking_websocket_transport_refuses_it_as_well`, `test_the_session_is_used_as_the_caller_made_it_and_left_as_it_was`, `test_a_hub_is_reached_on_a_session_of_the_callers` (`tests/test_redirects_on_a_callers_session.py`). On `main` 380f3f5 the 22 WebSocket tests of that file fail and its 16 others pass.
+- **Not a gap: HTTPS polling and the API clients.** Each request already carries `allow_redirects=False` (`src/thalovant/_hive.py:1597`, `src/thalovant/control.py:5152` for aiohttp, `:5235` for a requests-style session) and a 3xx is an error (`_hive.py:1616`, `control.py:3228`). Now held with a session of the caller's: `test_https_polling_follows_no_redirect_on_a_session_of_the_callers`, `test_the_blocking_api_client_follows_no_redirect_on_a_requests_session`, `test_the_asyncio_api_client_follows_no_redirect_on_an_aiohttp_session`.
+- **No call follows a redirect by hand.** Browser sign-in, device login, downloads of pictures and the token exchange all go through `AsyncThalovantControlPlane._send` (`src/thalovant/control.py:3168`), where a 3xx is an error.
+
+Still open:
+
+- **The WebSocket refusal depends on a routine aiohttp does not document.** `ClientSession._ws_connect` sends through `self.request` in 3.11.0 and 3.14.5 (read in their source, and run on both). An aiohttp without the routine fails the connection before anything is sent; one that sends another way has its socket closed, after that request went out (`_open_websocket`). Tests: `test_without_aiohttps_connect_routine_nothing_is_sent`, `test_a_socket_opened_without_the_refusal_is_closed_and_not_used`. See `SUGGESTIONS.md`.
+- **An object that is not an `aiohttp.ClientSession`** is used through its own `ws_connect`. What it follows is its own.
+- **A session made for another event loop** was not tried with the blocking clients: the blocking test makes its session on the transport's loop.
+
 ## 2027-01-01: the access key over `ws://`, and certificates nobody checks
 
 Security review of 2027-01-01. Lines are at `main` c2bbc97.
@@ -17,7 +31,6 @@ Security review of 2027-01-01. Lines are at `main` c2bbc97.
 
 Still open:
 
-- **A session the caller supplies follows redirects over WebSocket.** `ws_connect` of aiohttp has no option to refuse them, and the SDK does not change a session it was given. `docs/cleartext-and-tls.md` shows the trace that refuses them. HTTPS polling is not affected.
 - `allow_cleartext=True` shows the key to the network, by design.
 
 ## 2027-01-01: the job that can publish installs nothing
