@@ -16,13 +16,14 @@ The WebSocket URL carries the hub access key in its query, so without TLS the ke
 3. Any other `ws://` link is refused, unless the caller passed `allow_cleartext=True`. The default is `False`.
 4. The host is read as written. No name is looked up, so a name that points at `127.0.0.1` is not loopback. Neither are `localhost.`, `a.localhost`, `0.0.0.0`, `127.1` or `::ffff:127.0.0.1`.
 5. The refusal comes before the key is added to the URL and before anything is dialled.
-6. It is a `ThalovantConnectionError`. It names the host, never the key, the query, the port, the path or a `user:password@`:
+6. It is a `ThalovantCleartextRefusedError`, a kind of `ThalovantConnectionError`. Its `host` is the host in the URL. The message names that host, an IPv6 address without brackets, and never the key, the query, the port, the path or a `user:password@`:
 
-```text
-Refusing ws:// to hub.example.com: the access key would travel unencrypted. Use wss://, or pass allow_cleartext=True if you trust this network.
-```
+    ```text
+    Refusing ws:// to hub.example.com: the access key would travel unencrypted. Use wss://, or pass allow_cleartext=True if you trust this network.
+    ```
 
-`connect()`, `ask()`, `emit()` and the other sends all raise it as it is, at the first try.
+7. Nothing retries it, because only the caller can change the answer. A loop that keeps a link up ends with this error at once, before its rule for a hub that cannot be reached. If another call meets the refusal while the loop waits for its next attempt, the loop says so at once as well.
+8. A question does not wait for the link. `connect()`, `ask()`, `emit()` and the other sends raise the error as it is, at the first try. `doctor()` and the health check give it as the reason.
 
 ```python
 client = ThalovantClient(identity, protocol="wss", allow_cleartext=True)
@@ -30,7 +31,7 @@ client = ThalovantClient(identity, protocol="wss", allow_cleartext=True)
 
 `AsyncThalovantClient`, `HiveMindWSSTransport` and `AsyncHubSession.for_identity` take the same argument. On the command line it is `--allow-cleartext`. If you build the transport yourself, give it to the transport: a client given both raises `ValueError`.
 
-**`AsyncHubSession.run()` does not stop on this refusal.** It tries again every 10 to 120 seconds and says why only at DEBUG on `thalovant.session`. Call `connect()` once before `run()`: it raises. `HubSession` keeps trying in the background too, and raises at the first call.
+`AsyncHubSession.run()` raises the error. `HubSession` has no loop to raise it from: it stops connecting in the background and logs the reason once, as an error on `thalovant.session`. Each call on it still tries, and raises.
 
 HTTPS polling and MQTT have no such option, because they never run without TLS. An `http://` hub and a broker without TLS are refused whatever you pass. A broker written `mqtt://` or `tcp://` is dialled with TLS when its credentials say `tls: true`, and refused otherwise.
 
@@ -51,8 +52,8 @@ client = ThalovantClient(identity, ca_file="/etc/thalovant/home-ca.pem")
 
 ## For the other SDKs
 
-Same rule, same wording, same default. The option is `allowCleartext` or `AllowCleartext` where the language writes names that way, and the message names it as the language does.
+Same rule, same wording, same default, same error name where the language allows it. The link-keeping vectors do not change: this refusal is not something a hub said, so `LinkSupervisor` is not asked about it. The option is `allowCleartext` or `AllowCleartext` where the language writes names that way, and the message names it as the language does.
 
-Tests to have: another host refused by default and allowed with the option; `localhost`, `127.0.0.1` and `[::1]` allowed; `wss://` unchanged; neither the key nor the query in the message; nothing dialled.
+Tests to have: another host refused by default and allowed with the option; `localhost`, `127.0.0.1` and `[::1]` allowed; `wss://` unchanged; neither the key nor the query in the message; nothing dialled; the keep-up loop ends at the first refusal, also when another call met it during a wait; a question asked after the link dropped does not wait for it; an ordinary connection failure is still retried.
 
-Python: `src/thalovant/_cleartext.py` (`is_loopback_host`, `check_cleartext`), `AsyncHiveMindWSSTransport._endpoint` and `AsyncHiveMindTransport._ssl` (`src/thalovant/_hive.py`); `tests/test_cleartext_and_tls.py`.
+Python: `src/thalovant/_cleartext.py` (`is_loopback_host`, `check_cleartext`), `AsyncHiveMindWSSTransport._endpoint` and `AsyncHiveMindTransport._ssl` (`src/thalovant/_hive.py`), `AsyncHubSession._keep_up` and `HubSession.warm` (`src/thalovant/session.py`); `tests/test_cleartext_and_tls.py`.

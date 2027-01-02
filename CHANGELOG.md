@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- **A `ws://` hub that is not on this computer is refused.** The access key is in the WebSocket URL, so `ws://` showed it to anyone on the path. `connect()`, `ask()` and the sends raise a `ThalovantConnectionError` that says what to do, before anything is dialled.
+- **A `ws://` hub that is not on this computer is refused.** The access key is in the WebSocket URL, so `ws://` showed it to anyone on the path. `connect()`, `ask()` and the sends raise `ThalovantCleartextRefusedError` (new, a `ThalovantConnectionError` with a `host`), which says what to do, before anything is dialled.
   - Read first: this stops a client that reaches its hub over `ws://` on a home or office network. Use `wss://`, or pass `allow_cleartext=True` (`--allow-cleartext`) if you trust the network. `localhost`, `127.0.0.0/8` and `::1` still work.
-  - `AsyncHubSession.run()` keeps trying on this refusal and says so only at DEBUG. Call `connect()` once first to see it.
+  - `AsyncHubSession.run()` raises it at once instead of retrying. `HubSession` stops connecting in the background and logs the reason once. `doctor()` and `thalovant health` name it. Every other failure is retried as before.
   - HTTPS polling and MQTT already refused to run without TLS. Nothing changes there.
 - **New: `ca_file`**, a PEM bundle to check the hub's certificate against, for a hub with its own CA. On the clients, the three transports and the command line (`--ca-file`). Use it in place of `self_signed=True`, which checks nothing.
 - **`self_signed=True` logs a warning** on `thalovant.transport`, once for each connection.

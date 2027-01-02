@@ -4,7 +4,7 @@ The WebSocket URL carries the access key in its query, so ``ws://`` beyond
 this computer hands it to anyone on the path. The rule, which every SDK
 mirrors (``docs/cleartext-and-tls.md``): ``ws://`` only to ``localhost``,
 ``127.0.0.0/8`` or ``::1``, or with ``allow_cleartext=True``. Nothing here
-opens a socket: the refusal comes before the first one.
+dials a hub: the refusal comes before that.
 
 The two tests that need a real TLS peer -- ``self_signed=True`` warning on a
 connection, ``ca_file`` trusting a private CA -- are in
@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import copy
 import json
 import logging
 import threading
+import time
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlencode
@@ -30,18 +32,22 @@ from test_noise_lifecycle import Broker, Channel
 import thalovant.cli as cli
 from thalovant import _aiohttp
 from thalovant import (
+    AsyncHubSession,
     AsyncThalovantClient,
     HubDataPlaneEndpoints,
     HubProtocolSettings,
+    HubSession,
     MqttBrokerCredentials,
+    ThalovantCleartextRefusedError,
     ThalovantClient,
     ThalovantConnectionError,
     ThalovantIdentity,
 )
-from thalovant._cleartext import check_cleartext, cleartext_refusal, is_cleartext_refusal, is_loopback_host
+from thalovant._cleartext import check_cleartext, cleartext_refusal, is_loopback_host
 from thalovant._hive import AsyncHiveMindHTTPTransport, AsyncHiveMindWSSTransport
 from thalovant._question import worth_waiting_for
 from thalovant.errors import ThalovantHubRefusedError
+from thalovant.models import ThalovantConnectionInfo
 from thalovant.transport import HiveMindHTTPTransport, HiveMindMQTTTransport, HiveMindWSSTransport
 
 # Made up for these tests; not a credential of anything.
@@ -105,17 +111,18 @@ def test_nothing_else_is_loopback(host: str | None) -> None:
     [
         ("ws://hub.example.test:5678/public", "hub.example.test"),
         ("ws://192.168.1.20:5678/", "192.168.1.20"),
-        ("ws://[2001:db8::7]:5678/", "[2001:db8::7]"),
+        ("ws://[2001:db8::7]:5678/", "2001:db8::7"),
         ("ws://localhost.example.test/", "localhost.example.test"),
         ("ws://0.0.0.0:5678/", "0.0.0.0"),
-        ("ws://[::ffff:127.0.0.1]:5678/", "[::ffff:127.0.0.1]"),
+        ("ws://[::ffff:127.0.0.1]:5678/", "::ffff:127.0.0.1"),
     ],
 )
 def test_ws_to_a_public_host_is_refused_by_default(endpoint: str, shown: str) -> None:
     transport = wss(endpoint)
-    with pytest.raises(ThalovantConnectionError) as refused:
+    with pytest.raises(ThalovantCleartextRefusedError) as refused:
         asyncio.run(transport.connect())
     assert str(refused.value) == REFUSAL.format(host=shown)
+    assert refused.value.host == shown
     # Nothing was started, and the URL that carries the key cannot be built.
     assert transport.connection_info().phase != "connecting"
     assert not transport.is_connected()
@@ -159,8 +166,16 @@ def test_the_refusal_holds_neither_the_key_nor_the_query_nor_the_userinfo() -> N
 
 def test_a_refusal_is_built_from_the_scheme_and_the_host_alone() -> None:
     assert str(cleartext_refusal("ws", "hub.example.test")) == REFUSAL.format(host="hub.example.test")
-    assert str(cleartext_refusal("ws", "2001:db8::7")) == REFUSAL.format(host="[2001:db8::7]")
+    for host in ("2001:db8::7", "[2001:db8::7]"):
+        assert str(cleartext_refusal("ws", host)) == REFUSAL.format(host="2001:db8::7")
+        assert cleartext_refusal("ws", host).host == "2001:db8::7"
     assert str(cleartext_refusal("ws", None)) == REFUSAL.format(host="a URL with no host")
+    assert cleartext_refusal("ws", None).host == ""
+    # A connection error to whoever does not know the type, and whole when it is copied.
+    assert issubclass(ThalovantCleartextRefusedError, ThalovantConnectionError)
+    assert not issubclass(ThalovantCleartextRefusedError, ThalovantHubRefusedError)
+    copied = copy.copy(cleartext_refusal("ws", "hub.example.test"))
+    assert copied.host == "hub.example.test" and str(copied) == REFUSAL.format(host="hub.example.test")
     with pytest.raises(ThalovantConnectionError):
         check_cleartext("ws", "hub.example.test")
     check_cleartext("ws", "hub.example.test", allow_cleartext=True)
@@ -172,7 +187,7 @@ def test_a_call_that_connects_by_itself_says_why_too(call: str) -> None:
     """Without a ``connect()`` first, the reason is not buried under "transport failed"."""
     client = ThalovantClient(hub("ws://hub.example.test:5678/"), protocol="wss", useragent=USERAGENT)
     try:
-        with pytest.raises(ThalovantConnectionError) as refused:
+        with pytest.raises(ThalovantCleartextRefusedError) as refused:
             if call == "ask":
                 client.ask("quelle heure est-il", timeout=5)
             else:
@@ -183,10 +198,175 @@ def test_a_call_that_connects_by_itself_says_why_too(call: str) -> None:
 
 
 def test_a_question_does_not_wait_for_a_link_that_is_refused_here() -> None:
-    refusal = cleartext_refusal("ws", "hub.example.test")
-    assert is_cleartext_refusal(refusal) and not worth_waiting_for(refusal)
-    dropped = ThalovantConnectionError("the link dropped")
-    assert worth_waiting_for(dropped) and not is_cleartext_refusal(dropped)
+    assert not worth_waiting_for(cleartext_refusal("ws", "hub.example.test"))
+    assert worth_waiting_for(ThalovantConnectionError("the link dropped"))
+
+
+def test_the_doctor_names_the_refusal() -> None:
+    client = ThalovantClient(hub("ws://hub.example.test:5678/"), protocol="wss", useragent=USERAGENT)
+    try:
+        report = client.doctor()
+    finally:
+        client.close()
+    checks = {check.name: check for check in report.checks}
+    assert not report.ok and not checks["connect"].ok
+    assert checks["connect"].detail == REFUSAL.format(host="hub.example.test")
+
+
+def test_the_health_command_names_the_refusal(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Any
+) -> None:
+    class Refused:
+        def __init__(self, identity: ThalovantIdentity, **options: Any) -> None: pass
+        def healthcheck(self) -> None: raise cleartext_refusal("ws", "hub.example.test")
+        def connection_info(self) -> ThalovantConnectionInfo: return ThalovantConnectionInfo()
+        def close(self) -> None: pass
+
+    monkeypatch.setattr(cli, "ThalovantClient", Refused)
+    path = tmp_path / "_identity.json"
+    path.write_text(
+        json.dumps({
+            "access_key": ACCESS_KEY, "password": "mot-de-passe-synthetique", "site_id": "cuisine",
+            "default_master": "ws://hub.example.test", "default_port": 5678,
+        }),
+        encoding="utf-8",
+    )
+    path.chmod(0o600)
+    assert cli.main(["--identity", str(path), "--json", "health"]) == 1
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["error"] == "ThalovantCleartextRefusedError"
+    assert printed["last_error"] == REFUSAL.format(host="hub.example.test")
+
+
+# -- the sessions stop on it ------------------------------------------------------------
+
+
+def test_run_raises_the_refusal_at_once() -> None:
+    async def exercise() -> None:
+        session = AsyncHubSession.for_identity(
+            hub("ws://hub.example.test:5678/"), protocol="wss", useragent=USERAGENT
+        )
+        try:
+            # The first step of the ladder is ten seconds: a retry would not fit in two.
+            with pytest.raises(ThalovantCleartextRefusedError) as refused:
+                await asyncio.wait_for(session.run(), 2)
+            assert refused.value.host == "hub.example.test"
+        finally:
+            await session.close()
+
+    asyncio.run(exercise())
+
+
+def test_run_does_not_wait_out_its_ladder_when_another_call_met_the_refusal() -> None:
+    async def exercise() -> None:
+        tries = 0
+
+        async def connect() -> Any:
+            nonlocal tries
+            tries += 1
+            if tries == 1:
+                raise ThalovantConnectionError("the network is down")
+            raise cleartext_refusal("ws", "hub.example.test")
+
+        session = AsyncHubSession(connect, settle_seconds=0)
+        running = asyncio.ensure_future(session.run())
+        try:
+            await asyncio.sleep(0.1)
+            # An ordinary failure is still waited out.
+            assert tries == 1 and not running.done()
+            with pytest.raises(ThalovantCleartextRefusedError):
+                await session.connect()
+            with pytest.raises(ThalovantCleartextRefusedError):
+                await asyncio.wait_for(running, 2)
+        finally:
+            running.cancel()
+            await session.close()
+
+    asyncio.run(exercise())
+
+
+def test_a_pending_question_gets_the_refusal_from_either_session() -> None:
+    """Even on a session that had a link, where a dropped one is waited for up to six seconds."""
+    tries: list[str] = []
+
+    async def exercise() -> None:
+        async def connect() -> Any:
+            tries.append("async")
+            raise cleartext_refusal("ws", "hub.example.test")
+
+        session = AsyncHubSession(connect, settle_seconds=0)
+        session._link_proven = True
+        try:
+            with pytest.raises(ThalovantCleartextRefusedError):
+                await session.ask("quelle heure est-il", timeout=10)
+        finally:
+            await session.close()
+
+    asyncio.run(exercise())
+
+    def connect() -> Any:
+        tries.append("sync")
+        raise cleartext_refusal("ws", "hub.example.test")
+
+    blocking = HubSession(connect, warm=False)
+    blocking._link_proven = True
+    try:
+        with pytest.raises(ThalovantCleartextRefusedError):
+            blocking.ask("quelle heure est-il", timeout=10)
+    finally:
+        blocking.close()
+    assert tries == ["async", "sync"]
+
+
+def test_the_blocking_session_stops_dialling_by_itself(caplog: pytest.LogCaptureFixture) -> None:
+    now = [0.0]
+    outcomes: list[BaseException | None] = [cleartext_refusal("ws", "hub.example.test")]
+    tries: list[float] = []
+
+    def connect() -> Any:
+        tries.append(now[0])
+        if outcomes[0] is not None:
+            raise outcomes[0]
+        return SimpleNamespace(
+            connection_info=lambda: SimpleNamespace(phase="ready"), close=lambda: None, on=lambda *_: None,
+            emit=lambda *_: "sent",
+        )
+
+    def settled() -> None:
+        until = time.monotonic() + 5
+        while session._dialing is not None:
+            assert time.monotonic() < until, "the dial never ended"
+            time.sleep(0.005)
+
+    session = HubSession(connect, warm=False, clock=lambda: now[0])
+    try:
+        with caplog.at_level(logging.ERROR, logger="thalovant.session"):
+            session.warm()
+            settled()
+            for _ in range(5):
+                now[0] += 1000.0  # far past the ladder's ceiling
+                session.warm()
+                session.probe()
+                settled()
+        assert tries == [0.0]
+        said = [record.getMessage() for record in caplog.records if record.name == "thalovant.session"]
+        assert len(said) == 1 and REFUSAL.format(host="hub.example.test") in said[0]
+        # A call still tries for itself, and says it.
+        with pytest.raises(ThalovantCleartextRefusedError):
+            session.emit("speak")
+        # Any other failure is retried in the background, as before.
+        outcomes[0] = ThalovantConnectionError("the network is down")
+        with pytest.raises(ThalovantConnectionError, match="the network is down"):
+            session.emit("speak")
+        before = len(tries)
+        now[0] += 1000.0
+        session.probe()
+        settled()
+        assert len(tries) == before + 1
+        outcomes[0] = None
+        assert session.emit("speak") == "sent"
+    finally:
+        session.close()
 
 
 # -- the opt-in -----------------------------------------------------------------------

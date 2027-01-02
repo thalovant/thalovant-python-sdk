@@ -16,7 +16,7 @@ from .control import (
     HubSkillOperation,
     ThalovantControlPlane,
 )
-from .errors import ThalovantHubRefusedError
+from .errors import ThalovantCleartextRefusedError, ThalovantHubRefusedError
 from .identity import ThalovantIdentity
 from .models import ThalovantHealth
 
@@ -235,16 +235,18 @@ def _client_from_args(args: argparse.Namespace) -> ThalovantClient:
 
 
 def _cmd_health(client: ThalovantClient, args: argparse.Namespace) -> int:
-    """Print the link's health; a link the hub refused is ``failed``, with the refusal as the reason.
+    """Print the link's health; a refused link is ``failed``, with the refusal as the reason.
+
+    Refused by the hub, or by this SDK for a ``ws://`` link it will not dial.
 
     With ``--json`` the refusal's class is added as ``error``. The command
     opens the connection itself and waits for the hub's verdict on it; see
     :meth:`ThalovantClient.healthcheck`.
     """
-    refusal: ThalovantHubRefusedError | None = None
+    refusal: ThalovantHubRefusedError | ThalovantCleartextRefusedError | None = None
     try:
         health = client.healthcheck()
-    except ThalovantHubRefusedError as exc:
+    except (ThalovantHubRefusedError, ThalovantCleartextRefusedError) as exc:
         refusal = exc
         health = ThalovantHealth(
             connected=False,

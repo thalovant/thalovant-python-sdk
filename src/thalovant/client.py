@@ -41,8 +41,6 @@ from typing import (
 )
 from urllib.parse import urlparse
 
-from thalovant._cleartext import is_cleartext_refusal
-
 from ._link import BINARY as _BINARY
 from ._link import BUS as _BUS
 from ._link import HIVE as _HIVE
@@ -63,6 +61,7 @@ from ._version import USER_AGENT
 from .context import request_context
 from .conversation import AsyncThalovantConversation, ThalovantConversation
 from .errors import (
+    ThalovantCleartextRefusedError,
     ThalovantConnectionError,
     ThalovantHubKeyChangedError,
     ThalovantHubRefusedError,
@@ -1997,12 +1996,12 @@ class AsyncThalovantClient:
                 if not gate.written:
                     _unsent(exc, wait)
                 raise
+            except ThalovantCleartextRefusedError as exc:
+                # Said as it is, with what to do about it: nothing was
+                # dialled, and a second try would be refused the same way.
+                _unsent(exc, wait)
+                raise
             except ThalovantConnectionError as exc:
-                if is_cleartext_refusal(exc):
-                    # Said as it is, with what to do about it: nothing was
-                    # dialled, and a second try would be refused the same way.
-                    _unsent(exc, wait)
-                    raise
                 last_error = exc
                 # Once any of it may be with the hub, it is never sent again.
                 if published.is_set() and not isinstance(exc, _NotSentError):
@@ -2523,9 +2522,9 @@ class AsyncThalovantClient:
         for attempt in range(attempts):
             try:
                 await self.connect()
+            except ThalovantCleartextRefusedError:
+                raise  # nothing was dialled; see _ask_reserved
             except (ConnectionAbortedError, RuntimeError, ThalovantConnectionError) as exc:
-                if is_cleartext_refusal(exc):
-                    raise  # nothing was dialled; see _ask_reserved
                 last_error = exc
                 if attempt + 1 >= attempts:
                     break

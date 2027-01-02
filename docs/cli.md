@@ -72,7 +72,9 @@ thalovant --identity _identity.json health
 Checks the live transport state. Prints `ok` and exits 0 only for a link the
 hub holds. A link the hub refused prints `failed` with the refusal as
 `last_error` and exits 1; `--json` adds `"error"` with the refusal's class
-(`ThalovantClientKeyRejectedError` or `ThalovantHubRefusedError`).
+(`ThalovantClientKeyRejectedError` or `ThalovantHubRefusedError`). A `ws://` hub
+this command will not dial is reported the same way, as
+`ThalovantCleartextRefusedError`.
 
 `health` and `doctor` take up to 0.75 s longer the first time a key is used
 against a hub, for the same reason as `utter` and `emit`: see

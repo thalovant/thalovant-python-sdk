@@ -35,6 +35,7 @@ from ._loop import spawn
 from ._moves import Moves
 from ._question import QuestionWait, handed_over, never_sent, ran_out, window_of, worth_waiting_for
 from .errors import (
+    ThalovantCleartextRefusedError,
     ThalovantClientKeyRejectedError,
     ThalovantConnectionError,
     ThalovantHubKeyChangedError,
@@ -268,6 +269,9 @@ class HubSession:
         self._thread_name = thread_name
         self._retry_at = 0.0
         self._retry_wait = float(self.policy.retry_seconds)
+        # Whether the last dial ended in the SDK's own refusal of a ws://
+        # link: dialling unattended would only be refused again.
+        self._cleartext_refused = False
         self._subscriptions: list[tuple[str, Callable[[Any], None]]] = []
         if warm:
             self.warm()
@@ -345,6 +349,9 @@ class HubSession:
                 # and swallowing it leaves a client that answers nothing and
                 # logs no reason.
                 log.error("the hub transport could not be built", exc_info=error)
+            elif unattended and isinstance(error, ThalovantCleartextRefusedError):
+                # Nor will this. Said once: warm() does not dial again.
+                log.error("the hub session does not connect by itself: %s", error)
         finally:
             with self._lock:
                 self._dialing = None
@@ -376,6 +383,7 @@ class HubSession:
                         self._linked_at = time.monotonic()
                         self._retry_at = 0.0
                         self._retry_wait = float(self.policy.retry_seconds)
+                        self._cleartext_refused = False
                         self._changed.notify_all()
                         log.info("hub session opened in %dms", int((self._clock() - started) * 1000))
                         return
@@ -386,10 +394,11 @@ class HubSession:
             if refused is not None:
                 raise refused
             raise ThalovantConnectionError("Hub session is closed")
-        except Exception:
+        except Exception as error:
             # Back off the unattended probe; the next question still tries
             # for itself.
             with self._lock:
+                self._cleartext_refused = isinstance(error, ThalovantCleartextRefusedError)
                 self._retry_at = self._clock() + self._retry_wait
                 self._retry_wait = self.policy.next_wait(self._retry_wait)
             raise
@@ -426,9 +435,13 @@ class HubSession:
         thirteen seconds between the wake word and "I could not reach the
         hub". The utterance still asks for itself, so what this drops is the
         duplicate, not the attempt.
+
+        After :class:`~thalovant.errors.ThalovantCleartextRefusedError` it
+        does nothing more: only the caller can change that answer. A call
+        still tries, and raises it.
         """
         with self._lock:
-            if self._closed or self._clock() < self._retry_at:
+            if self._closed or self._cleartext_refused or self._clock() < self._retry_at:
                 return
             if self._client is not None or self._dialing is not None:
                 return
@@ -709,8 +722,10 @@ class AsyncHubSession:
     :class:`~thalovant.errors.ThalovantHubKeyChangedError`: retrying cannot
     change it. So does a hub that refuses this client's own key -- it pinned
     another one for the connection -- with
-    :class:`~thalovant.errors.ThalovantClientKeyRejectedError`.
-    :class:`LinkSupervisor` holds these rules. A close with a refusal code
+    :class:`~thalovant.errors.ThalovantClientKeyRejectedError`. And so does a
+    ``ws://`` link this SDK refuses to dial, with
+    :class:`~thalovant.errors.ThalovantCleartextRefusedError`.
+    :class:`LinkSupervisor` holds the rules for what a hub says. A close with a refusal code
     within ``settle_seconds`` (0.75) of the handshake, before the hub has sent
     anything that authenticates, is a refusal: a hub that does not know the
     client's key says so only that way.
@@ -933,8 +948,10 @@ class AsyncHubSession:
         leaves it; the last one to leave cancels it, and so does :meth:`close`.
 
         Raises :class:`ThalovantHubRefusedError` when the hub turns the
-        credentials away and :class:`ThalovantConnectionError` (or
-        :class:`ThalovantTimeoutError`) for everything else.
+        credentials away, :class:`ThalovantCleartextRefusedError` for a
+        ``ws://`` link this SDK does not dial, and
+        :class:`ThalovantConnectionError` (or :class:`ThalovantTimeoutError`)
+        for everything else.
         """
         if self._closed:
             raise ThalovantConnectionError("Hub session is closed")
@@ -955,7 +972,13 @@ class AsyncHubSession:
             log.debug("hub link: connecting")
             self._look()
             self._dialed_after = self._moves_seen
-            client = await self._connect_fn()
+            try:
+                client = await self._connect_fn()
+            except ThalovantCleartextRefusedError:
+                # run() may be waiting out its ladder after another failure;
+                # this one it has to say at once.
+                self._waker().set()
+                raise
             try:
                 if self._closed:
                     raise ThalovantConnectionError("Hub session is closed")
@@ -1055,6 +1078,11 @@ class AsyncHubSession:
             except ThalovantClientKeyRejectedError as rejected:
                 log.debug("hub link: the hub refused this client's key (%s)", rejected)
                 self._supervisor.after("client_key_rejected", self._clock())
+                raise
+            except ThalovantCleartextRefusedError as refused:
+                # Not the hub's word, so not the supervisor's to judge: nothing
+                # was dialled, and only the caller can change it.
+                log.debug("hub link: not dialled (%s)", refused)
                 raise
             except ThalovantHubRefusedError as refusal:
                 log.debug("hub link: refused (%s)", refusal)

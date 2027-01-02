@@ -1,12 +1,26 @@
 # Maintenance Report
 
+## 2027-01-01: a refused `ws://` link ends the session loops
+
+Why: `AsyncHubSession.run()` and the background dials of `HubSession` retried the refusal for ever, though only the caller can change it. The .NET, Swift and Node SDKs already stop, and Python is the reference.
+
+Changed: `ThalovantCleartextRefusedError` (new, public, with `host`) in `src/thalovant/errors.py`; `session.py`, `client.py`, `_question.py`, `_cleartext.py`, `cli.py` (`thalovant health` names it). The message shows an IPv6 host without brackets. `contracts/sdk-parity.json`: the reference moves again. Docs: `docs/cleartext-and-tls.md`, CLI, FAQ, QUICK_FACTS, CHANGELOG, AUDIT, SUGGESTIONS.
+
+Not changed: every other retry, `LinkSupervisor`, and the link-keeping vectors.
+
+Caveat: `HubSession` has no loop to raise from. It logs the refusal once and stays quiet until something is called on it.
+
+Verification: every changed Python file parses, and `scripts/check-sdk-parity.py` accepts the reference. **Not run: the test suite, `ruff`, `mypy`, the package build and the docs build.** The new tests have never run; run the whole suite before merging.
+
+Transparency Report: AI models Claude Fable 5.2 and Claude Opus 5.6 (Claude Code). Actions: wrote the change, its tests and these entries. Oversight: written at the owner's request, reviewed through the pull request.
+
 ## 2027-01-01: `ws://` beyond this computer is refused; a private CA can be trusted
 
 Why: the WebSocket URL carries the hub access key, and `ws://` was accepted for any host, so anyone on the path could read it. `self_signed=True` switched certificate checks off without a word, and was the only option in the code for a hub with its own CA (security review of 2027-01-01).
 
 Changed: `src/thalovant/_cleartext.py` (new: the rule and its message), `_hive.py`, `_aiohttp.py`, `_question.py`, `client.py`, `transport.py`, `cli.py`. New keyword arguments `allow_cleartext=False` and `ca_file=None`, and `--allow-cleartext` and `--ca-file`. `self_signed=True` logs one warning for each connection. `contracts/sdk-parity.json`: the reference moves, so every consumer has to record it. Docs: `docs/cleartext-and-tls.md` (the rule for all SDKs), API reference, protocols, CLI, README, FAQ, QUICK_FACTS, CHANGELOG, AUDIT, SUGGESTIONS.
 
-Caveats: a hub reached over `ws://` on a local network stops connecting until the caller opts in or moves to `wss://`. Two points stay open, both in `AUDIT.md`: redirects, and `AsyncHubSession.run()` retrying the refusal.
+Caveats: a hub reached over `ws://` on a local network stops connecting until the caller opts in or moves to `wss://`. One point stays open, in `AUDIT.md`: redirects.
 
 Not changed: `wss://`, HTTPS polling and MQTT without the new options. MQTT already refused a broker without TLS.
 

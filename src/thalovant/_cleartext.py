@@ -19,9 +19,9 @@ from __future__ import annotations
 
 import ipaddress
 
-from thalovant.errors import ThalovantConnectionError
+from thalovant.errors import ThalovantCleartextRefusedError
 
-__all__ = ["check_cleartext", "cleartext_refusal", "is_cleartext_refusal", "is_loopback_host"]
+__all__ = ["check_cleartext", "cleartext_refusal", "is_loopback_host"]
 
 _LOOPBACK_V4 = ipaddress.IPv4Network("127.0.0.0/8")
 _LOOPBACK_V6 = ipaddress.IPv6Address("::1")
@@ -50,35 +50,23 @@ def is_loopback_host(host: str | None) -> bool:
     return address == _LOOPBACK_V6
 
 
-def _shown_host(host: str | None) -> str:
-    """*host* for an error message: printable, an IPv6 literal in brackets."""
-    name = "".join(ch for ch in (host or "") if ch.isprintable()).strip("[]")
-    if not name:
-        return "a URL with no host"
-    return f"[{name}]" if ":" in name else name
-
-
-def cleartext_refusal(scheme: str, host: str | None) -> ThalovantConnectionError:
+def cleartext_refusal(scheme: str, host: str | None) -> ThalovantCleartextRefusedError:
     """The error for a *scheme* link to *host* that would send the access key in the clear.
 
     Built from the scheme and the host alone, so it cannot repeat the key,
-    the query or a ``user:password@`` in the URL.
+    the query or a ``user:password@`` in the URL. An IPv6 address is shown
+    without brackets, as in every SDK.
     """
-    error = ThalovantConnectionError(
-        f"Refusing {scheme}:// to {_shown_host(host)}: the access key would travel unencrypted. "
-        f"Use {scheme}s://, or pass allow_cleartext=True if you trust this network."
+    name = "".join(ch for ch in (host or "") if ch.isprintable()).strip("[]")
+    return ThalovantCleartextRefusedError(
+        f"Refusing {scheme}:// to {name or 'a URL with no host'}: the access key would travel unencrypted. "
+        f"Use {scheme}s://, or pass allow_cleartext=True if you trust this network.",
+        host=name,
     )
-    error.__dict__["_thalovant_cleartext"] = True
-    return error
-
-
-def is_cleartext_refusal(error: BaseException) -> bool:
-    """Whether *error* is this refusal: nothing was dialled, and a retry would say the same."""
-    return bool(getattr(error, "_thalovant_cleartext", False))
 
 
 def check_cleartext(scheme: str, host: str | None, *, allow_cleartext: bool = False) -> None:
-    """Raise :class:`ThalovantConnectionError` unless a cleartext *scheme* link to *host* may be dialled.
+    """Raise :class:`ThalovantCleartextRefusedError` unless *host* may be dialled over *scheme*, which has no TLS.
 
     It may when *host* is loopback (:func:`is_loopback_host`) or the caller
     opted in with *allow_cleartext*. Call it only for a scheme without TLS.

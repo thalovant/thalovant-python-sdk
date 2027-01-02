@@ -1,11 +1,5 @@
 # Suggestions: thalovant (Python SDK)
 
-## End `run()` on a `ws://` link the SDK refuses
-
-- **Problem:** `AsyncHubSession.run()` treats the refusal as a hub that cannot be reached and tries for ever, with the reason at DEBUG only (`AsyncHubSession._keep_up`, `src/thalovant/session.py`). Only the caller can change the answer.
-- **Proposal:** raise it from `run()` at once, as for a changed hub key. `is_cleartext_refusal()` (`src/thalovant/_cleartext.py`) already tells it apart. As a new `LinkSupervisor` outcome it also needs a case in `contracts/conformance/link-keeping-vectors.json`, so all SDKs should do it together.
-- **Impact:** low effort here, one vector for every SDK. A misconfigured device says why instead of staying silent.
-
 ## Refuse redirects on the WebSocket link
 
 - **Problem:** aiohttp's `ws_connect` follows a redirect from `wss://` to `http://` (`AUDIT.md`, 2027-01-01).
